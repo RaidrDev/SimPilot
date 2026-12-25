@@ -116,9 +116,17 @@ struct RunnerScreen: UIScreen {
         return places[index]
     }
 
-    func press(_ index: Int) throws {
+    /// Where a tap on the element lands.
+    func touchPoint(_ index: Int) throws -> (x: Double, y: Double) {
         let place = try place(index)
-        _ = try RunnerConnection.send(["command": "tap", "x": place.x, "y": place.y], to: port)
+        // A switch in a list is as wide as its row, and only the control at the end flips it.
+        let x = elements[index].kind == .toggle ? place.x + max(0, place.width / 2 - 30) : place.x
+        return (x, place.y)
+    }
+
+    func press(_ index: Int) throws {
+        let point = try touchPoint(index)
+        _ = try RunnerConnection.send(["command": "tap", "x": point.x, "y": point.y], to: port)
     }
 
     func setText(_ text: String, at index: Int) throws {

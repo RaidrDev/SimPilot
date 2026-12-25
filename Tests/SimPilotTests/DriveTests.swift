@@ -116,6 +116,24 @@ final class DriveTests: XCTestCase {
         XCTAssertTrue(waited.text.contains("did not appear") && waited.text.contains("@4 button"), waited.text)
     }
 
+    func testAnOptionalDialogIsSkippedWhenItIsNotThere() async throws {
+        _ = await run("launch", "--bundle", "com.x")
+        let skipped = await run("tap", "Not now", "--if-present")
+        XCTAssertEqual(skipped.text, "(not there: Not now)")
+        app.elements.append(UIElement(kind: .button, label: "Not now"))
+        _ = await run("tap", "Not now", "--if-present")
+        XCTAssertEqual(app.presses, ["Not now"])
+        _ = await run("save", "d.flow")
+        let text = try String(contentsOf: folder.appendingPathComponent("d.flow"), encoding: .utf8)
+        XCTAssertEqual(text.components(separatedBy: "tap \"Not now\" --if-present").count, 3, text)
+    }
+
+    func testFreshReinstallsOnlyATemporarySimulator() async {
+        let refused = await run("launch", "--bundle", "com.x", "--fresh")
+        XCTAssertEqual(refused.status, 64, "the claimed simulator is the person's own")
+        XCTAssertFalse(fake.commands.contains { $0.first == "uninstall" })
+    }
+
     func testANumberFollowsItsElementWhenTheScreenShifts() async {
         _ = await run("launch", "--bundle", "com.x")
         app.elements.insert(UIElement(kind: .text, label: "Banner"), at: 0)
@@ -129,6 +147,13 @@ final class DriveTests: XCTestCase {
         XCTAssertEqual(output.status, 1)
         XCTAssertTrue(output.message.contains("com.x is not running"), output.message)
         XCTAssertTrue(output.message.contains("Fatal error: boom"), output.message)
+    }
+
+    func testAfterACrashAMissSaysTheAppIsGone() async {
+        _ = await run("launch", "--bundle", "com.x")
+        app.crashed = true
+        let miss = await run("tap", "Welcome")
+        XCTAssertTrue(miss.message.contains("com.x is not running"), miss.message)
     }
 
     func testTypingCanSubmitAndTheFlowKeepsIt() async throws {

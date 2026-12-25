@@ -17,7 +17,8 @@ struct AgentCLI: Sendable {
 
         var message: String {
             let error = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any]
-            return error?["error"] as? String ?? text
+            if let message = error?["error"] as? String { return message }
+            return text.hasPrefix("error: ") ? String(text.dropFirst(7)) : text
         }
     }
 
@@ -36,7 +37,7 @@ struct AgentCLI: Sendable {
     3. Drive it. No screenshots needed: each command prints only what changed. The first launch on \
     a simulator takes about 20 s; after that each step takes a few seconds.
        `simpilot tap "Continue"`, `tap #identifier`, `tap @4`, `type #email "a@b.com" --submit`, \
-    `scroll down`, `wait "Welcome"`, `look`.
+    `scroll down`, `wait "Welcome"`, `look`. `launch --fresh` starts from a clean install.
        If the app crashes, the command fails and prints the fatal error.
        `simpilot logs` shows what the app itself logged.
     4. Keep what you verified as a test: `simpilot save flows/signup.flow`, add `expect "…"` \
@@ -60,16 +61,20 @@ struct AgentCLI: Sendable {
 
     App
       install <App.app>
-      launch | terminate | uninstall --bundle <id>
+      launch --bundle <id> [--fresh]         --fresh reinstalls first: no data, no permissions
       relaunch --bundle <id> --lang <tag>
+      terminate | uninstall --bundle <id>
       apps                                   User apps on your simulator
 
     Screen (plain text answers)
       look [--match <text>]                  What is on screen, one numbered line each
-      tap <target>                           Target: "Label", #identifier or @number
-      type <target> <text> [--submit]        Replaces the field's text; --submit presses return
+      tap <target> [--if-present]            Target: "Label", #identifier or @number. Switches flip
+                                             --if-present: for dialogs that may not show up
+      type <target> <text> [--submit]        Replaces the field's text; --submit presses return.
+                                             Enters any text, even what the keyboard shown can't
       submit                                 Presses the keyboard's return key
       scroll up|down|left|right [--in <target>]
+                                             On a row, `scroll left` swipes it (delete actions)
       wait <target> [--gone] [--timeout <seconds>]
       logs [--last 2m] [--match <text>]      What the app itself logged
 
@@ -131,7 +136,10 @@ struct AgentCLI: Sendable {
                 purpose: arguments["purpose"])
             if !arguments.flag("no-boot"), !device.isBooted {
                 try await service.boot(device.udid)
-                if claim.temporary { await service.silenceKeyboardTips(on: device.udid) }
+                if claim.temporary {
+                    await service.silenceKeyboardTips(on: device.udid)
+                    await service.silencePasswordPrompts(on: device.udid)
+                }
                 device = try ClaimService.find(device.udid, in: await service.devices())
             }
             return Self.describe(device, claim, me: owner, now: claims.now())
@@ -172,17 +180,30 @@ struct AgentCLI: Sendable {
         guard let action else { return try await screenCommand(command, arguments, on: device) }
         // The runner takes the screen while it starts, so it goes first. If it can't, the app
         // still launches, and reading the screen says why.
-        if command == "launch" || command == "relaunch" { try? await ui?.prepare(device) }
+        if command == "launch" || command == "relaunch" {
+            if arguments.flag("fresh") {
+                // Erasing an app's data is only free on a simulator made for this.
+                let temporary = try claims.registry.claims().contains { $0.udid == device.udid && $0.temporary }
+                guard temporary || arguments.flag("force") else {
+                    throw UsageError(message: "--fresh erases the app's data, and \(device.name) is not a temporary "
+                        + "simulator. Add --force if that is what you want.")
+                }
+                try await service.reinstall(try arguments.option("bundle"), on: device.udid)
+            }
+            try? await ui?.prepare(device)
+        }
         var result = try await action(device)
 
         switch command {
         case "launch":
             let bundle = try arguments.option("bundle")
-            return try await opened(bundle, on: device, step: ["launch", "--bundle", bundle])
+            return try await opened(bundle, on: device, step: ["launch", "--bundle", bundle]
+                + (arguments.flag("fresh") ? ["--fresh"] : []))
         case "relaunch":
             let bundle = try arguments.option("bundle")
             return try await opened(bundle, on: device, step: [
-                "relaunch", "--bundle", bundle, "--lang", try arguments.option("lang")])
+                "relaunch", "--bundle", bundle, "--lang", try arguments.option("lang")]
+                + (arguments.flag("fresh") ? ["--fresh"] : []))
         case "terminate", "uninstall":
             try closed(on: device)
         case "open-url", "push", "privacy", "ui", "status-bar", "screenshot":
@@ -405,7 +426,7 @@ struct AgentCLI: Sendable {
 
 /// Positional words, `--name value` options and `--name` flags.
 struct CLIArguments {
-    private static let flags: Set<String> = ["force", "no-boot", "gone", "submit"]
+    private static let flags: Set<String> = ["force", "no-boot", "gone", "submit", "fresh", "if-present"]
     private static let options: Set<String> = [
         "device", "type", "purpose", "bundle", "lang", "appearance", "text-size",
         "out", "languages", "appearances", "sizes", "wait", "match", "in", "timeout", "report", "last",

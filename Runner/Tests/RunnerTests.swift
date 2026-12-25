@@ -174,12 +174,17 @@ private struct Reader {
         if kind == "heading", label.isEmpty { label = identifier }
         var erase = 0
         if kind == "field" {
-            // An empty field reports its placeholder as its value.
+            // A field is known by its placeholder, which an empty one also reports as its value.
             let placeholder = node.placeholderValue ?? ""
-            if value.isEmpty { value = placeholder }
-            erase = value == placeholder ? 0 : value.count
+            if value == placeholder { value = "" }
+            erase = value.count
+            if label.isEmpty { label = placeholder }
         }
         if label == value, kind != "field" { value = "" }
+        // A symbol's name lent to its button (“cart”, “checkmark”) comes and goes: not one to rely on.
+        let borrowed = kind == "button" && node.children.contains {
+            $0.elementType == .image && ($0.identifier == identifier || $0.identifier.hasPrefix(identifier + "."))
+        }
         if kind == "text" || kind == "other", label.isEmpty { (label, value) = (value, "") }
 
         switch kind {
@@ -193,13 +198,21 @@ private struct Reader {
             guard !label.isEmpty || !identifier.isEmpty else { return }
         }
         // Web pages describe one thing twice, nested.
-        if kind == "text" || kind == "other", elements.contains(where: {
+        if kind == "text" || kind == "other" || kind == "image", elements.contains(where: {
             $0["label"] as? String == label && abs(($0["y"] as? Double ?? -99) - Double(centre.y)) < 4
         }) { return }
 
+        // And toolbars wrap each button in something with its name.
+        if control {
+            elements.removeAll {
+                $0["kind"] as? String == "other" && $0["label"] as? String == label
+                    && abs(($0["y"] as? Double ?? -99) - Double(centre.y)) < 4
+            }
+        }
+
         elements.append([
             "kind": kind, "label": label, "value": value,
-            "identifier": identifier == "AdditionalDimmingOverlay" ? "" : identifier,
+            "identifier": borrowed || identifier == "AdditionalDimmingOverlay" ? "" : identifier,
             "enabled": node.isEnabled, "erase": erase,
             "x": Double(centre.x), "y": Double(centre.y),
             "width": Double(frame.width), "height": Double(frame.height),

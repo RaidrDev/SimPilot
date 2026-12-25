@@ -23,6 +23,8 @@ extension AgentCLI {
             var session = sessions.load(device.udid)
             session.seen = error.elements
             try sessions.save(session, for: device.udid)
+            // What is missing may be the whole app.
+            try await checkAlive(session, on: device)
             throw error
         }
     }
@@ -42,6 +44,8 @@ extension AgentCLI {
                 match.map { row.localizedCaseInsensitiveContains($0) } ?? true
             }
             session.seen = elements
+            // Otherwise the home screen would be read as if it were the app.
+            try await checkAlive(session, on: device)
         case "wait":
             let target = try arguments.required(1, "what to wait for")
             guard let seconds = Double(arguments["timeout"] ?? "10"), (0...120).contains(seconds) else {
@@ -56,12 +60,22 @@ extension AgentCLI {
             let before: UIScreen
             switch command {
             case "tap":
+                let target = try arguments.required(1, "what to tap")
+                if arguments.flag("if-present") {
+                    do {
+                        _ = try await driver.wait(for: target, gone: false, on: device, seconds: 2)
+                    } catch is ScreenError {
+                        session.steps.append(["tap", target, "--if-present"])
+                        try sessions.save(session, for: device.udid)
+                        return "(not there: \(target))"
+                    }
+                }
                 let found: Int
-                (before, found) = try await driver.find(
-                    try arguments.required(1, "what to tap"), on: device, seen: session.seen)
+                (before, found) = try await driver.find(target, on: device, seen: session.seen)
                 let element = before.elements[found]
                 guard element.enabled else { throw UIError(message: "\(element.description) can't be tapped.") }
                 step = ["tap", Self.selector(found, in: before.elements)]
+                    + (arguments.flag("if-present") ? ["--if-present"] : [])
                 try before.press(found)
             case "type":
                 let target = try arguments.required(1, "the field")
@@ -179,6 +193,10 @@ extension AgentCLI {
             if attempt > 0 { try await pause(.seconds(1)) }
             lines = try await logLines(of: session.process ?? "", last: "1m", match: nil, on: device)
         }
+        // Earlier crashes are in the log too: only the last process's lines are about this one.
+        if let last = lines.last, let range = last.range(of: "\\[[0-9]+:", options: .regularExpression) {
+            lines = lines.filter { $0.contains(last[range]) }
+        }
         throw UIError(message: (["\(app) is not running any more: it crashed or was closed. "
             + "Crash reports: ~/Library/Logs/DiagnosticReports/\(session.process ?? "")-*.ips"]
             + lines.suffix(8)).joined(separator: "\n"))
@@ -220,7 +238,13 @@ extension AgentCLI {
             + steps.map(FlowFile.line).joined(separator: "\n") + "\n"
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try text.write(to: file, atomically: true, encoding: .utf8)
-        return ["file": file.path, "steps": steps.count]
+        var result: [String: Any] = ["file": file.path, "steps": steps.count]
+        let numbered = steps.filter { $0.contains { $0.hasPrefix("@") && Int($0.dropFirst()) != nil } }
+        if !numbered.isEmpty {
+            result["warning"] = "These steps point at elements by position, which breaks easily: "
+                + numbered.map(FlowFile.line).joined(separator: "; ")
+        }
+        return result
     }
 
     /// Runs each line as a command, stopping at the first that fails.

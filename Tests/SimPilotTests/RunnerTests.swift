@@ -21,6 +21,16 @@ final class RunnerScreenTests: XCTestCase {
         XCTAssertThrowsError(try screen.press(2), "a summary line has nowhere to be tapped")
     }
 
+    func testASwitchIsFlippedAtItsControl() throws {
+        let screen = try screen(#"""
+        {"elements":[
+          {"kind":"switch","label":"Sound","x":200,"y":160,"width":300,"height":40},
+          {"kind":"button","label":"Save","x":200,"y":260,"width":300,"height":40}]}
+        """#)
+        XCTAssertEqual(try screen.touchPoint(0).x, 320)
+        XCTAssertEqual(try screen.touchPoint(1).x, 200)
+    }
+
     func testAnUnknownKindIsRefused() {
         XCTAssertThrowsError(try screen(#"{"elements":[{"kind":"hologram","label":"x"}]}"#))
     }

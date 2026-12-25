@@ -46,6 +46,9 @@ struct SimulatorService: Sendable {
     func silenceKeyboardTips(on udid: String) async {
         let tips = [
             ("com.apple.keyboard.preferences", "DidShowContinuousPathIntroduction"),
+            ("com.apple.keyboard.preferences", "DidShowInlineCompletionEducationTip"),
+            ("com.apple.keyboard.preferences", "MultilingualKeyboardTip"),
+            ("com.apple.keyboard.preferences", "MultilingualSettingTip"),
             ("com.apple.keyboard.preferences", "KeyboardDidShowProductivityTutorial"),
             ("com.apple.keyboard.preferences", "DidShowGestureKeyboardIntroduction"),
             ("com.apple.Preferences", "DidShowContinuousPathIntroduction"),
@@ -54,6 +57,43 @@ struct SimulatorService: Sendable {
         for (domain, key) in tips {
             _ = try? await simctl.run(["spawn", udid, "defaults", "write", domain, key, "-bool", "true"])
         }
+    }
+
+    /// Stops iOS offering to save passwords: the sheet shows up over the app a moment after a
+    /// login, in the middle of whatever comes next.
+    func silencePasswordPrompts(on udid: String) async {
+        guard let data = try? await simctl.run(["getenv", udid, "HOME"]) else { return }
+        let home = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !home.isEmpty else { return }
+        let profiles = URL(fileURLWithPath: home).appendingPathComponent("Library/UserConfigurationProfiles")
+        for name in ["EffectiveUserSettings.plist", "UserSettings.plist", "PublicInfo/PublicEffectiveUserSettings.plist"] {
+            let file = profiles.appendingPathComponent(name)
+            guard let settings = NSMutableDictionary(contentsOf: file) else { continue }
+            let restricted = (settings["restrictedBool"] as? NSDictionary)?.mutableCopy() as? NSMutableDictionary
+                ?? NSMutableDictionary()
+            restricted["allowPasswordAutoFill"] = ["value": false]
+            settings["restrictedBool"] = restricted
+            settings.write(to: file, atomically: true)
+        }
+        // The service that holds these reads them again when it next starts. It is killed, not
+        // stopped: on a clean exit it writes back what it had in memory.
+        _ = try? await simctl.run(
+            ["spawn", udid, "launchctl", "kill", "SIGKILL", "system/com.apple.managedconfiguration.profiled"])
+    }
+
+    /// Back to just installed: without data, settings or granted permissions. The keychain stays.
+    func reinstall(_ bundle: String, on udid: String) async throws {
+        let data = try await simctl.run(["get_app_container", udid, bundle, "app"])
+        let installed = URL(fileURLWithPath: String(decoding: data, as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines))
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("simpilot-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let copy = folder.appendingPathComponent(installed.lastPathComponent)
+        try FileManager.default.copyItem(at: installed, to: copy)
+        await terminate(bundle, on: udid)
+        try await uninstall(bundle, on: udid)
+        try await install(copy, on: udid)
     }
 
     func install(_ appBundle: URL, on udid: String) async throws {
