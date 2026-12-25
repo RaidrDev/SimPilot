@@ -74,11 +74,20 @@ enum SimctlParser {
                 .first { !$0.isEmpty }
             return SimApp(
                 bundleIdentifier: bundleIdentifier, name: name ?? bundleIdentifier,
-                version: info["CFBundleVersion"] as? String, bundlePath: info["Path"] as? String)
+                version: marketingVersion(of: info), bundlePath: info["Path"] as? String)
         }
         .sorted {
             let names = $0.name.localizedStandardCompare($1.name)
             return names == .orderedSame ? $0.bundleIdentifier < $1.bundleIdentifier : names == .orderedAscending
         }
+    }
+
+    /// `listapps` only reports the build number, so the version comes from the app's Info.plist.
+    private static func marketingVersion(of info: [String: Any]) -> String? {
+        let key = "CFBundleShortVersionString"
+        if let version = info[key] as? String { return version }
+        guard let path = info["Path"] as? String else { return nil }
+        let plist = URL(fileURLWithPath: path).appendingPathComponent("Info.plist")
+        return NSDictionary(contentsOf: plist)?[key] as? String
     }
 }

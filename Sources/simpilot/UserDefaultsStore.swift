@@ -19,6 +19,32 @@ struct UserDefaultsStore: Sendable {
         container.appendingPathComponent("Library/Preferences/\(bundleIdentifier).plist")
     }
 
+    struct OutsideContainerError: LocalizedError {
+        var errorDescription: String? {
+            String(localized: "The preferences file leads outside the app's data folder.")
+        }
+    }
+
+    /// `plistURL`, refusing one that symbolic links take out of the container: the app under
+    /// test writes there, and could point it at any file of the Mac.
+    static func containedPlistURL(container: URL, bundleIdentifier: String) throws -> URL {
+        let plist = plistURL(container: container, bundleIdentifier: bundleIdentifier)
+        let root = container.resolvingSymlinksInPath().path + "/"
+        // The deepest part that exists, link or not, decides where the file would be.
+        var existing = plist
+        while (try? FileManager.default.attributesOfItem(atPath: existing.path)) == nil,
+              existing.pathComponents.count > container.pathComponents.count {
+            existing.deleteLastPathComponent()
+        }
+        if FileManager.default.fileExists(atPath: container.path) {
+            guard let real = realpath(existing.path, nil) else { throw OutsideContainerError() }
+            defer { free(real) }
+            let resolved = URL(fileURLWithPath: String(cString: real)).resolvingSymlinksInPath().path + "/"
+            guard resolved.hasPrefix(root) else { throw OutsideContainerError() }
+        }
+        return plist
+    }
+
     func entries(at plist: URL, device: SimDevice) async throws -> [DefaultsEntry] {
         let data: Data
         if device.isBooted {

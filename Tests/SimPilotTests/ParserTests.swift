@@ -34,10 +34,15 @@ final class ParserTests: XCTestCase {
         ])
     }
 
-    func testUserAppsKeepVersionAndBundlePath() throws {
-        let plist = Data(#"{ "a.b" = { ApplicationType = User; CFBundleVersion = "7"; Path = "/x/A.app"; }; }"#.utf8)
+    func testVersionComesFromTheBundleNotTheBuildNumber() throws {
+        let bundle = try temporaryDirectory(for: self)
+        let plist = Data(#"{ "a.b" = { ApplicationType = User; CFBundleVersion = "57"; Path = "\#(bundle.path)"; }; }"#.utf8)
+        XCTAssertNil(try SimctlParser.userApps(from: plist).first?.version)
+        try PropertyListSerialization.data(
+            fromPropertyList: ["CFBundleShortVersionString": "2.3.0"], format: .binary, options: 0)
+            .write(to: bundle.appendingPathComponent("Info.plist"))
         XCTAssertEqual(try SimctlParser.userApps(from: plist), [
-            SimApp(bundleIdentifier: "a.b", name: "a.b", version: "7", bundlePath: "/x/A.app"),
+            SimApp(bundleIdentifier: "a.b", name: "a.b", version: "2.3.0", bundlePath: bundle.path),
         ])
     }
 

@@ -88,6 +88,38 @@ final class ProcessExecutorTests: XCTestCase {
         XCTAssertEqual(output.count, 1_000_000)
     }
 
+    func testArgumentsKeepTheirBytes() async throws {
+        let key = "versión niño"
+        XCTAssertEqual(key, key.precomposedStringWithCanonicalMapping)
+        let printer = ProcessSimctlExecutor(executableURL: URL(fileURLWithPath: "/usr/bin/printf"), leadingArguments: ["%s"])
+        let output = try await printer.run([key])
+        XCTAssertEqual(Array(output), Array(key.utf8))
+    }
+
+    func testChildrenDoNotInheritIgnoredSignals() async {
+        let previous = signal(SIGUSR1, SIG_IGN)
+        defer { signal(SIGUSR1, previous) }
+        do {
+            try await shell("kill -USR1 $$; exit 0").run([])
+            XCTFail("the signal was ignored")
+        } catch {
+            XCTAssertEqual((error as? SimctlError)?.status, 128 + SIGUSR1)
+        }
+    }
+
+    func testAHungCommandIsStopped() async {
+        var executor = shell("sleep 30")
+        executor.timeout = 0.3
+        let started = Date()
+        do {
+            try await executor.run(["list"])
+            XCTFail("expected an error")
+        } catch {
+            XCTAssertEqual((error as? SimctlError)?.status, -1)
+        }
+        XCTAssertLessThan(Date().timeIntervalSince(started), 10)
+    }
+
     func testFailureCarriesStandardError() async {
         do {
             try await shell("echo nope >&2; exit 3").run(["list"])
