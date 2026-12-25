@@ -16,6 +16,18 @@ extension AgentCLI {
 
     /// Answers with plain lines: they cost an agent far fewer tokens than JSON.
     func screenCommand(_ command: String, _ arguments: CLIArguments, on device: SimDevice) async throws -> String {
+        do {
+            return try await perform(command, arguments, on: device)
+        } catch let error as ScreenError {
+            // The error shows the screen, so `@n` now refers to it.
+            var session = sessions.load(device.udid)
+            session.seen = error.elements
+            try sessions.save(session, for: device.udid)
+            throw error
+        }
+    }
+
+    private func perform(_ command: String, _ arguments: CLIArguments, on device: SimDevice) async throws -> String {
         var session = sessions.load(device.udid)
         if command == "logs" { return try await logs(of: session, arguments, on: device) }
         let driver = try driver()

@@ -109,6 +109,9 @@ struct AgentCLI: Sendable {
             }
         } catch let error as UsageError {
             return Output(text: Self.encode(["error": error.message]), status: 64)
+        } catch let error as ScreenError {
+            // Plain lines, like the answers it stands in for.
+            return Output(text: "error: " + error.localizedDescription, status: 1)
         } catch {
             return Output(text: Self.encode(["error": error.localizedDescription]), status: 1)
         }

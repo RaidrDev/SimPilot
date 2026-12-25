@@ -105,6 +105,17 @@ final class DriveTests: XCTestCase {
         XCTAssertEqual(app.presses.count, 2)
     }
 
+    func testAMissShowsTheScreenAndItsNumbers() async {
+        _ = await run("launch", "--bundle", "com.x")
+        app.elements.insert(UIElement(kind: .button, label: "Not now"), at: 0)
+        let miss = await run("tap", "Welcome")
+        XCTAssertTrue(miss.text.hasPrefix("error: Nothing on screen matches “Welcome”.\nOn screen:\n@1 button"), miss.text)
+        _ = await run("tap", "@1")
+        XCTAssertEqual(app.presses, ["Not now"])
+        let waited = await run("wait", "Welcome", "--timeout", "1")
+        XCTAssertTrue(waited.text.contains("did not appear") && waited.text.contains("@4 button"), waited.text)
+    }
+
     func testANumberFollowsItsElementWhenTheScreenShifts() async {
         _ = await run("launch", "--bundle", "com.x")
         app.elements.insert(UIElement(kind: .text, label: "Banner"), at: 0)

@@ -1,5 +1,19 @@
 import Foundation
 
+/// Something wasn't where it was expected. It carries the screen, so whoever asked can see why
+/// without asking again.
+struct ScreenError: LocalizedError {
+    let message: String
+    let elements: [UIElement]
+
+    var errorDescription: String? {
+        let rows = UIDriver.rows(elements)
+        let shown = rows.prefix(30).joined(separator: "\n")
+        let rest = rows.count > 30 ? "\n… \(rows.count - 30) more: `simpilot look`" : ""
+        return "\(message)\nOn screen:\n\(shown)\(rest)"
+    }
+}
+
 /// Looking at a screen and acting on it, answering with what changed.
 struct UIDriver: Sendable {
     let ui: SimulatorUI
@@ -14,7 +28,11 @@ struct UIDriver: Sendable {
     /// The screen as it is now, and where `target` is on it.
     func find(_ target: String, on device: SimDevice, seen: [UIElement]) async throws -> (UIScreen, Int) {
         let screen = try await ui.screen(of: device)
-        return (screen, try Self.resolve(target, in: screen.elements, seen: seen))
+        do {
+            return (screen, try Self.resolve(target, in: screen.elements, seen: seen))
+        } catch let error as UIError {
+            throw ScreenError(message: error.message, elements: screen.elements)
+        }
     }
 
     /// Finds `@3`, `#identifier`, an exact label, then a label containing the text.
@@ -92,15 +110,16 @@ struct UIDriver: Sendable {
         let attempts = max(1, Int(seconds / 0.25))
         // Reads take time of their own, so the clock decides too.
         let deadline = ContinuousClock.now + .seconds(seconds)
+        var elements: [UIElement] = []
         for attempt in 0...attempts {
-            let elements = try await ui.screen(of: device).elements
+            elements = try await ui.screen(of: device).elements
             if has(elements) != gone { return elements }
             if ContinuousClock.now >= deadline { break }
             if attempt < attempts { try await pause(Self.step) }
         }
-        throw UIError(message: gone
+        throw ScreenError(message: gone
             ? "“\(target)” is still there after \(seconds.formatted()) s."
-            : "“\(target)” did not appear in \(seconds.formatted()) s.")
+            : "“\(target)” did not appear in \(seconds.formatted()) s.", elements: elements)
     }
 
     /// Only the differences, unless so much changed that the new screen is shorter to read.
