@@ -111,8 +111,11 @@ struct SimulatorService: Sendable {
 
     // MARK: Cleanup
 
-    func deleteUnavailable() async throws {
-        try await simctl.run(["delete", "unavailable"])
+    /// Deletes those of `udids` that are still unavailable.
+    func deleteUnavailable(_ udids: [String]) async throws {
+        let targets = DiskCleanup.unavailable(in: try await devices()).map(\.udid).filter(udids.contains)
+        guard !targets.isEmpty else { return }
+        try await simctl.run(["delete"] + targets)
     }
 
     /// Re-reads the device list first, so a simulator booted since the panel was drawn survives.

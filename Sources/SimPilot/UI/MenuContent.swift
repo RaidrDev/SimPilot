@@ -5,6 +5,11 @@ struct MenuContent: View {
     @Bindable var windows: WindowController
 
     var body: some View {
+        // The side window may be hidden, so failures show here too.
+        if let notice = model.notice, notice.isError {
+            Text(verbatim: "⚠️ \(notice.text.prefix(120))")
+            Divider()
+        }
         if let device = model.selectedDevice {
             Text(verbatim: "\(device.name) · \(device.runtimeName)")
         }

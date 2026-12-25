@@ -8,7 +8,11 @@ struct SimPilotApp: App {
         MenuBarExtra {
             MenuContent(model: delegate.model, windows: delegate.windows)
         } label: {
-            Image(nsImage: MenuBarIcon.image)
+            if delegate.model.notice?.isError == true {
+                Image(systemName: "exclamationmark.triangle")
+            } else {
+                Image(nsImage: MenuBarIcon.image)
+            }
         }
     }
 }

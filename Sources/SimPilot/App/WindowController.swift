@@ -13,7 +13,7 @@ final class WindowController: NSObject, NSWindowDelegate {
     var followsSimulator = UserDefaults.standard.object(forKey: WindowController.followKey) as? Bool ?? true {
         didSet {
             UserDefaults.standard.set(followsSimulator, forKey: Self.followKey)
-            if !followsSimulator { openedByHand = false }
+            if !followsSimulator { visibility.openedByHand = false }
             update()
         }
     }
@@ -25,12 +25,13 @@ final class WindowController: NSObject, NSWindowDelegate {
     @ObservationIgnored private var panel: SidePanel?
     @ObservationIgnored private var defaultsWindow: NSWindow?
     @ObservationIgnored private var timer: Timer?
-    /// Opened from the menu: stays up even without a Simulator window.
-    @ObservationIgnored private var openedByHand = false
+    @ObservationIgnored private var visibility = SidePanelVisibility()
     @ObservationIgnored private var simulatorWasFront = false
 
     init(model: AppModel) {
         self.model = model
+        super.init()
+        model.canReadWindowTitles = canReadWindowTitles
     }
 
     func start() {
@@ -53,7 +54,7 @@ final class WindowController: NSObject, NSWindowDelegate {
     }
 
     func openSideWindow() {
-        openedByHand = true
+        visibility.openedByHand = true
         refresh()
         update()
         panel?.makeKeyAndOrderFront(nil)
@@ -63,7 +64,7 @@ final class WindowController: NSObject, NSWindowDelegate {
         if SimulatorWindow.current() != nil {
             followsSimulator = false
         } else {
-            openedByHand = false
+            visibility.openedByHand = false
             update()
         }
     }
@@ -109,16 +110,24 @@ final class WindowController: NSObject, NSWindowDelegate {
         simulatorWasFront = simulatorIsFront
 
         let trusted = AXIsProcessTrusted()
-        if trusted != canReadWindowTitles { canReadWindowTitles = trusted }
+        if trusted != canReadWindowTitles {
+            canReadWindowTitles = trusted
+            model.canReadWindowTitles = trusted
+        }
+        if let defaultsWindow {
+            let title = [String(localized: "User Defaults Editor"), model.defaultsTitle]
+                .filter { !$0.isEmpty }.joined(separator: ": ")
+            if defaultsWindow.title != title { defaultsWindow.title = title }
+        }
         let window = SimulatorWindow.current()
         let frame = window?.frame
         if let title = window?.title { Task { await model.follow(windowTitle: title) } }
-        // Once there is a window to follow, it decides: minimizing it takes the panel along.
-        if frame != nil, followsSimulator { openedByHand = false }
         let ours = front == Bundle.main.bundleIdentifier || panel?.isKeyWindow == true
-        let follows = followsSimulator && frame != nil && (simulatorIsFront || ours)
-        // A pending confirmation asked for from the menu needs somewhere to appear.
-        guard follows || openedByHand || model.confirmation != nil else {
+        let isVisible = visibility.isVisible(
+            followsSimulator: followsSimulator, hasWindow: frame != nil,
+            simulatorIsFront: simulatorIsFront, isOurs: ours,
+            hasQuestion: model.confirmation?.isInEditor == false)
+        guard isVisible else {
             panel?.orderOut(nil)
             return
         }
@@ -187,13 +196,15 @@ final class SidePanel: NSPanel {
     /// The app isn't active while its panel is typed in, so the Edit menu doesn't handle these.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if super.performKeyEquivalent(with: event) { return true }
-        guard event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command else { return false }
+        // Only these count: Caps Lock is a flag too.
+        guard event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command
+        else { return false }
         let actions: [String: Selector] = [
             "x": #selector(NSText.cut(_:)), "c": #selector(NSText.copy(_:)),
             "v": #selector(NSText.paste(_:)), "a": #selector(NSResponder.selectAll(_:)),
             "z": Selector(("undo:")),
         ]
-        guard let key = event.charactersIgnoringModifiers, let action = actions[key] else { return false }
+        guard let key = event.charactersIgnoringModifiers?.lowercased(), let action = actions[key] else { return false }
         return NSApp.sendAction(action, to: nil, from: self)
     }
 }

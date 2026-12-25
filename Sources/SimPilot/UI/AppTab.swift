@@ -109,7 +109,8 @@ private struct QuickActionsView: View {
 
     var body: some View {
         Card {
-            HStack {
+            // Stacked: the Spanish titles don't fit side by side.
+            VStack {
                 Button("User Defaults") { windows?.showDefaults() }
                 Button("Reset Keychain…") { model.requestKeychainReset() }
             }
@@ -136,9 +137,10 @@ private struct QuickActionsView: View {
             HStack {
                 Button("Launch") { Task { await model.launch() } }
                 Button("Terminate") { Task { await model.terminate() } }
-                Button("Uninstall…") { model.requestUninstall() }
             }
             .buttonStyle(TileButtonStyle())
+            Button("Uninstall…") { model.requestUninstall() }
+                .buttonStyle(TileButtonStyle())
             Header("Directories")
             Button("Open Data Folder", systemImage: "folder") { Task { await model.openDataContainer() } }
                 .buttonStyle(TileButtonStyle())

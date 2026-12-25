@@ -9,8 +9,10 @@ push notifications and disk cleanup. A small, open source alternative to RocketS
 ## How it looks
 
 When Simulator is in front, SimPilot docks a narrow window beside it, on whichever side has
-room. The same actions are in the menu bar item, where you can also turn the side window off
-or open it on its own, for instance to boot a simulator.
+room. The menu bar item has the everyday ones: screenshots, launching the app, its data folder
+and User Defaults, saved deep links and pushes, and light or dark. There you can also turn the
+side window off or open it on its own, for instance to boot a simulator. Everything else is in
+the side window.
 
 ## What it does
 
@@ -25,13 +27,15 @@ or open it on its own, for instance to boot a simulator.
 - **Display:** light or dark, and Dynamic Type at Standard, Large or the largest accessibility size.
 - **Disk:** see what each simulator takes up and delete the unavailable or shut down ones.
 
-Destructive actions ask first. In English and Spanish. Requires macOS 14 or later and Xcode with
+Destructive actions (shutting down, uninstalling, deleting a key or a simulator, resetting the
+keychain) ask first. In English and Spanish. Requires macOS 14 or later and Xcode with
 an iOS Simulator runtime.
 
 Following the Simulator window needs no permission. Telling several booted simulators apart
 does: allow SimPilot in **System Settings → Privacy & Security → Accessibility**, which it uses
 only to read Simulator's window title, position and minimized state. A build signed ad hoc (the
-default here) loses that permission every time you rebuild.
+default here) loses that permission every time you rebuild. Without it, and with several
+simulators booted, shutting down or uninstalling asks you to choose the simulator first.
 
 ## Build
 
@@ -93,7 +97,7 @@ Your own presets are stored in `~/Library/Application Support/SimPilot/presets.j
 ## How it's built
 
 `Sources/SimPilot/Core` holds everything with behavior, behind the `SimctlExecuting` protocol:
-the real implementation runs `xcrun simctl` with `Process`, and tests swap in a fake.
+the real implementation runs `xcrun simctl` with `posix_spawn`, and tests swap in a fake.
 `UI` is SwiftUI; `App` holds the AppKit parts, mainly the floating panel that follows the Simulator.
 
 ## License

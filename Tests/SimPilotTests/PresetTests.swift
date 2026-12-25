@@ -45,6 +45,20 @@ final class PresetTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: file.appendingPathExtension("damaged"), encoding: .utf8), "oops")
     }
 
+    func testPushIsSentCompactSoIndentationDoesNotCount() throws {
+        let filler = Array(repeating: "\"a b\\\" \"", count: 300).joined(separator: ",\n        ")
+        let pretty = "{\n  \"aps\": { \"alert\": 0.1 },\n  \"x\": [\n        \(filler)\n  ]\n}"
+        XCTAssertGreaterThan(pretty.utf8.count, PushPayload.maxBytes)
+        let sent = String(decoding: try PushPayload.validate(pretty), as: UTF8.self)
+        XCTAssertTrue(sent.hasPrefix(#"{"aps":{"alert":0.1},"x":["a b\" ","#), sent)
+    }
+
+    func testHugeImportsAreRefused() throws {
+        let file = try temporaryDirectory(for: self).appendingPathComponent("big.json")
+        try Data(count: ProjectFile.maxBytes + 1).write(to: file)
+        XCTAssertThrowsError(try ProjectFile.read(file)) { XCTAssertTrue($0 is ProjectFile.TooLargeError) }
+    }
+
     func testPushValidation() throws {
         XCTAssertNoThrow(try PushPayload.validate(PushPayload.template))
         let cases: [(String, PushPayload.Problem)] = [

@@ -14,7 +14,7 @@ struct DefaultsView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text(verbatim: model.selectedApp?.name ?? "").font(.headline)
+                Text(verbatim: model.defaultsTitle).font(.headline).lineLimit(2)
                 Spacer()
                 Text("Deleting a key closes the app first, so it can't write it back.")
                     .font(.caption)
@@ -31,7 +31,7 @@ struct DefaultsView: View {
                         .truncationMode(.middle)
                         .help(entry.preview)
                     Button("Delete Key", systemImage: "trash") {
-                        Task { await model.deleteDefaultsKey(entry.key) }
+                        model.requestDeleteDefaultsKey(entry.key)
                     }
                     .labelStyle(.iconOnly)
                     .buttonStyle(.borderless)
@@ -55,6 +55,12 @@ struct DefaultsView: View {
             .padding(10)
         }
         .frame(minWidth: 440, minHeight: 300)
-        .disabled(model.isBusy || model.bootedDevice == nil)
+        .disabled(model.isBusy || model.bootedDevice == nil || model.confirmation?.isInEditor == true)
+        .overlay {
+            if let confirmation = model.confirmation, confirmation.isInEditor {
+                ConfirmationView(model: model, confirmation: confirmation)
+                    .environment(\.colorScheme, .dark)
+            }
+        }
     }
 }

@@ -34,7 +34,7 @@ struct SidePanelView: View {
         }
         .frame(width: SideStyle.width)
         .overlay {
-            if let confirmation = model.confirmation {
+            if let confirmation = model.confirmation, !confirmation.isInEditor {
                 ConfirmationView(model: model, confirmation: confirmation)
             }
         }
@@ -104,7 +104,11 @@ private struct DeviceCard: View {
                 Spacer(minLength: 0)
                 if let device = model.selectedDevice {
                     Button {
-                        Task { device.isBooted ? await model.shutdown() : await model.boot() }
+                        if device.isBooted {
+                            model.requestShutdown()
+                        } else {
+                            Task { await model.boot() }
+                        }
                     } label: {
                         Image(systemName: device.isBooted ? "power" : "play.fill")
                     }
@@ -120,7 +124,7 @@ private struct DeviceCard: View {
     private func rows(_ devices: [SimDevice]) -> some View {
         ForEach(devices) { device in
             Button {
-                Task { await model.selectDevice(device.udid) }
+                Task { await model.pickDevice(device.udid) }
             } label: {
                 Text(verbatim: "\(device.name) · \(device.runtimeName)")
             }
@@ -129,7 +133,7 @@ private struct DeviceCard: View {
 }
 
 /// Drawn inside the panel: a system alert would take focus from the Simulator.
-private struct ConfirmationView: View {
+struct ConfirmationView: View {
     let model: AppModel
     let confirmation: Confirmation
 
@@ -139,6 +143,14 @@ private struct ConfirmationView: View {
             Card {
                 Text(confirmation.title).font(.headline)
                 Text(confirmation.message).font(.callout)
+                if !confirmation.details.isEmpty {
+                    ScrollView {
+                        Text(verbatim: confirmation.details.joined(separator: "\n"))
+                            .font(.caption)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .frame(maxHeight: 90)
+                }
                 HStack {
                     Button("Cancel") { model.confirmation = nil }
                         .buttonStyle(TileButtonStyle())
@@ -146,6 +158,7 @@ private struct ConfirmationView: View {
                     Button(confirmation.button, role: .destructive) { Task { await model.confirm() } }
                         .buttonStyle(.borderedProminent)
                         .tint(.red)
+                        .disabled(model.isBusy)
                 }
             }
             .padding(8)

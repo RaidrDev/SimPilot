@@ -1,12 +1,32 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "%@ and everything else running on %@ will close." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se cerrará %1$@ y todo lo que esté abierto en %2$@."
+          }
+        }
+      }
+    },
     "%@ deleted." : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ borrado."
+          }
+        }
+      }
+    },
+    "%@ on %@ is closed and the key is deleted. This can't be undone." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se cierra %1$@ en %2$@ y se borra la clave. No se puede deshacer."
           }
         }
       }
@@ -324,6 +344,16 @@
         }
       }
     },
+    "Delete “%@”?" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Borrar «%@»?"
+          }
+        }
+      }
+    },
     "Deleted “%@”." : {
       "localizations" : {
         "es" : {
@@ -400,6 +430,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Editar"
+          }
+        }
+      }
+    },
+    "Everything running on %@ will close." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se cerrará todo lo que esté abierto en %@."
           }
         }
       }
@@ -874,6 +914,16 @@
         }
       }
     },
+    "Several simulators are booted. Choose one in the simulator menu first." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hay varios simuladores arrancados. Elige antes uno en el menú de simuladores."
+          }
+        }
+      }
+    },
     "Show Side Window with Simulator" : {
       "localizations" : {
         "es" : {
@@ -890,6 +940,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Apagar"
+          }
+        }
+      }
+    },
+    "Shut down %@?" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Apagar %@?"
           }
         }
       }
@@ -977,6 +1037,16 @@
         }
       }
     },
+    "The file is larger than 1 MB." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El archivo supera 1 MB."
+          }
+        }
+      }
+    },
     "The payload is larger than 4096 bytes." : {
       "localizations" : {
         "es" : {
@@ -1003,6 +1073,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "El payload necesita un objeto \"aps\"."
+          }
+        }
+      }
+    },
+    "The preferences file leads outside the app's data folder." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El archivo de preferencias apunta fuera de la carpeta de datos de la app."
           }
         }
       }
@@ -1126,6 +1206,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "miapp://ruta o https://…"
+          }
+        }
+      }
+    },
+    "simctl %@ didn't answer and was stopped." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "simctl %@ no respondió y se ha detenido."
           }
         }
       }

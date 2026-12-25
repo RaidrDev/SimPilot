@@ -22,6 +22,21 @@ final class UserDefaultsTests: XCTestCase {
             "/c/Library/Preferences/com.x.plist")
     }
 
+    func testAPlistLinkedOutOfTheContainerIsRefused() throws {
+        let root = try temporaryDirectory(for: self)
+        let container = root.appendingPathComponent("container")
+        let preferences = container.appendingPathComponent("Library/Preferences")
+        try FileManager.default.createDirectory(at: preferences, withIntermediateDirectories: true)
+        XCTAssertNoThrow(try UserDefaultsStore.containedPlistURL(container: container, bundleIdentifier: "com.x"))
+        let plist = preferences.appendingPathComponent("com.x.plist")
+        let outside = root.appendingPathComponent("outside.plist")
+        // Dangling first, then pointing at a real file.
+        try FileManager.default.createSymbolicLink(at: plist, withDestinationURL: outside)
+        XCTAssertThrowsError(try UserDefaultsStore.containedPlistURL(container: container, bundleIdentifier: "com.x"))
+        try Data().write(to: outside)
+        XCTAssertThrowsError(try UserDefaultsStore.containedPlistURL(container: container, bundleIdentifier: "com.x"))
+    }
+
     func testReadsAndRemovesKeysKeepingTheFormat() throws {
         for format in [PropertyListSerialization.PropertyListFormat.binary, .xml] {
             let file = try writePlist(format)

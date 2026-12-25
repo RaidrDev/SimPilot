@@ -58,7 +58,6 @@ final class CommandTests: XCTestCase {
         try await service.screenshot(of: "U", to: URL(fileURLWithPath: "/tmp/a b.png"))
         try await service.boot("U")
         try await service.shutdown("U")
-        try await service.deleteUnavailable()
         XCTAssertEqual(fake.commands, [
             ["get_app_container", "U", "com.x", "data"],
             ["keychain", "U", "reset"],
@@ -68,7 +67,6 @@ final class CommandTests: XCTestCase {
             ["io", "U", "screenshot", "--type=png", "/tmp/a b.png"],
             ["bootstatus", "U", "-b"],
             ["shutdown", "U"],
-            ["delete", "unavailable"],
         ])
         XCTAssertEqual(fake.calls[4].input, Data("{}".utf8))
     }
@@ -89,6 +87,27 @@ final class ProcessExecutorTests: XCTestCase {
         let output = try await shell(
             "head -c 1000000 /dev/zero; head -c 1000000 /dev/zero >&2").run([])
         XCTAssertEqual(output.count, 1_000_000)
+    }
+
+    func testArgumentsKeepTheirBytes() async throws {
+        let key = "versión niño"
+        XCTAssertEqual(key, key.precomposedStringWithCanonicalMapping)
+        let printer = ProcessSimctlExecutor(executableURL: URL(fileURLWithPath: "/usr/bin/printf"), leadingArguments: ["%s"])
+        let output = try await printer.run([key])
+        XCTAssertEqual(Array(output), Array(key.utf8))
+    }
+
+    func testAHungCommandIsStopped() async {
+        var executor = shell("sleep 30")
+        executor.timeout = 0.3
+        let started = Date()
+        do {
+            try await executor.run(["list"])
+            XCTFail("expected an error")
+        } catch {
+            XCTAssertEqual((error as? SimctlError)?.status, -1)
+        }
+        XCTAssertLessThan(Date().timeIntervalSince(started), 10)
     }
 
     func testFailureCarriesStandardError() async {

@@ -27,3 +27,22 @@ final class PlacementTests: XCTestCase {
             CGRect(x: 10, y: 680, width: 100, height: 200))
     }
 }
+
+final class SidePanelVisibilityTests: XCTestCase {
+    private func visible(
+        _ state: inout SidePanelVisibility, simulatorIsFront: Bool, hasWindow: Bool = true
+    ) -> Bool {
+        state.isVisible(
+            followsSimulator: true, hasWindow: hasWindow, simulatorIsFront: simulatorIsFront,
+            isOurs: false, hasQuestion: false)
+    }
+
+    func testOpeningByHandWorksWithAnotherAppInFront() {
+        var state = SidePanelVisibility()
+        state.openedByHand = true
+        XCTAssertTrue(visible(&state, simulatorIsFront: false))
+        XCTAssertTrue(visible(&state, simulatorIsFront: false), "and stays")
+        XCTAssertTrue(visible(&state, simulatorIsFront: true))
+        XCTAssertFalse(visible(&state, simulatorIsFront: false), "once following, the window decides")
+    }
+}
