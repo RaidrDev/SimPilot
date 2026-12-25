@@ -1,0 +1,114 @@
+# SimPilot
+
+**How a coding agent checks that its change to an iOS app really works, and shows you.**
+
+`simpilot` is a command line tool. It gives an agent its own iOS simulator, builds the app, lets
+the agent see and drive it, and keeps what it verified as a test. No MCP server, no Mac
+permissions, no network; it keeps working while you use the Mac, or with it locked.
+
+```sh
+git clone https://github.com/RaidrDev/SimPilot.git && cd SimPilot
+./install.sh                          # puts simpilot in ~/.local/bin
+simpilot guide >> ~/path/to/your/app/CLAUDE.md
+```
+
+Requires macOS 14 or later and Xcode with an iOS Simulator runtime. Nothing else.
+
+To let an agent find it by itself, install it as a skill instead of editing `CLAUDE.md`:
+`simpilot guide --skill > .claude/skills/simpilot/SKILL.md`.
+
+## What an agent does with it
+
+```sh
+simpilot up                           # in the app's folder: build, install, launch, show the screen
+simpilot do 'tap "Add"' 'type Name Milk' 'tap "Save"'
+simpilot expect "1 product"
+simpilot save flows/add-product.flow
+simpilot release                      # deletes its temporary iPhone
+```
+
+The screen comes as text, one numbered line per element, so there are no screenshots to read or
+coordinates to guess, and after an action only the differences are printed:
+
+```
+$ simpilot up
+built MyApp in 8 s
+launched com.example.app
+@1 text "Welcome"
+@2 field "Email"
+@3 button "Continue" (disabled)
+
+$ simpilot type Email a@b.com
+- field "Email"
+- button "Continue" (disabled)
++ @2 field "Email" ="a@b.com"
++ @3 button "Continue"
+```
+
+- `up` prints only the errors of a failed build.
+- `tap`, `type`, `swipe`, `scroll`, `wait`; `do` runs several in one call.
+- If the app crashes, the command fails and prints the fatal error.
+- `launch --fresh` starts from a clean install; `open-url`, `push`, `privacy`, `ui` (dark mode,
+  Dynamic Type), `defaults`, `screenshot` and `shots` (every language and appearance) cover the rest.
+- `simpilot help` lists every command.
+
+## Tests that come out of it
+
+`expect` checks things as the agent goes: text that should be there, `--value 1` for a switch that
+is on, `--disabled` for what must not be possible. `save` writes down the steps since the last
+launch, checks included, and they replay without an agent:
+
+```
+launch --bundle com.example.app --fresh
+type Email a@b.com
+tap Continue
+expect "Check your inbox"
+```
+
+```sh
+simpilot run flows/signup.flow --lang en-US --report build/report
+```
+
+The report is a `report.md` with a screenshot of each step. Flows that target
+`accessibilityIdentifier`s (`#email`) work in every language; ones that target labels don't.
+
+## Several agents, one Mac
+
+Each git worktree (or `SIMPILOT_OWNER`) gets its own temporary simulator, so agents don't act on
+each other's, or on yours.
+
+- A claim is abandoned once its worktree is gone or it has been idle for four hours;
+  `simpilot gc` releases those.
+- SimPilot only ever deletes simulators it created (named `SimPilot …`).
+- Claims are advisory: they stop other `simpilot` commands, not a script calling `simctl` itself.
+
+## How it works
+
+`Runner/` is a small XCUITest that runs **inside** the simulator and answers on a local port, so
+nothing depends on the Simulator window or the pointer. `simpilot` builds it the first time it is
+needed (and again after an Xcode update); the first launch on a simulator takes about 20 seconds.
+After that, reading the screen takes about half a second and an action one to four.
+
+## Limits
+
+- Native apps (SwiftUI, UIKit). React Native, Expo and Flutter are untested.
+- No free coordinate taps or custom gestures.
+- An app that never stops animating makes each step slow, because XCUITest waits for it.
+- Creating a simulator sets off macOS indexing, which loads the Mac for a while.
+- The runner installs two small apps of its own in the simulator; `simpilot apps` hides them.
+- Tested with Xcode 26.3 and iOS 26.2.
+
+## Developing
+
+```sh
+swift test                            # uses fakes: never touches a simulator
+./install.sh
+```
+
+After changing `Runner/project.yml`, run `xcodegen generate` in `Runner/` and commit the project.
+[`docs/PRODUCT.md`](docs/PRODUCT.md) says what belongs here, and [`bench/`](bench/README.md) how
+to check that a change helps an agent.
+
+## License
+
+[MIT](LICENSE)
