@@ -1,0 +1,6 @@
+.DS_Store
+/build/
+/SimPilot.xcodeproj/
+/Sources/SimPilot/Info.plist
+xcuserdata/
+*.xcuserstate

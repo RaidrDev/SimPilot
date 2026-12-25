@@ -1,0 +1,63 @@
+name: SimPilot
+options:
+  bundleIdPrefix: dev.raidr
+  deploymentTarget:
+    macOS: "14.0"
+  developmentLanguage: en
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MACOSX_DEPLOYMENT_TARGET: "14.0"
+    ENABLE_HARDENED_RUNTIME: YES
+    CODE_SIGN_IDENTITY: "-"
+    CODE_SIGN_STYLE: Manual
+
+targets:
+  SimPilot:
+    type: application
+    platform: macOS
+    sources:
+      - path: Sources/SimPilot
+        excludes:
+          - Info.plist
+    info:
+      path: Sources/SimPilot/Info.plist
+      properties:
+        LSUIElement: true
+        CFBundleDisplayName: SimPilot
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.raidr.simpilot
+        PRODUCT_NAME: SimPilot
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_EMIT_LOC_STRINGS: YES
+
+  # Compiles the core sources directly instead of being hosted in the app, so running the
+  # tests never launches SimPilot and never reaches the Mac's real simulators.
+  SimPilotTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: Tests/SimPilotTests
+      - path: Sources/SimPilot/Core
+      - path: Sources/SimPilot/Localizable.xcstrings
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.raidr.simpilot.tests
+        GENERATE_INFOPLIST_FILE: YES
+
+schemes:
+  SimPilot:
+    build:
+      targets:
+        SimPilot: all
+        SimPilotTests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - SimPilotTests
