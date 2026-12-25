@@ -97,6 +97,17 @@ final class ProcessExecutorTests: XCTestCase {
         XCTAssertEqual(Array(output), Array(key.utf8))
     }
 
+    func testChildrenDoNotInheritIgnoredSignals() async {
+        let previous = signal(SIGUSR1, SIG_IGN)
+        defer { signal(SIGUSR1, previous) }
+        do {
+            try await shell("kill -USR1 $$; exit 0").run([])
+            XCTFail("the signal was ignored")
+        } catch {
+            XCTAssertEqual((error as? SimctlError)?.status, 128 + SIGUSR1)
+        }
+    }
+
     func testAHungCommandIsStopped() async {
         var executor = shell("sleep 30")
         executor.timeout = 0.3

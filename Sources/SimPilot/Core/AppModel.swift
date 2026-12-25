@@ -187,6 +187,9 @@ final class AppModel {
             if let success { notice = Notice(text: success) }
         } catch {
             notice = Notice(text: error.localizedDescription, isError: true)
+            // A command that failed or timed out may have done part of its work. The first
+            // error stays on screen, whatever this read says.
+            if error is SimctlError { try? await reload() }
         }
         while needsDeviceLoad {
             needsDeviceLoad = false
@@ -368,7 +371,7 @@ final class AppModel {
     }
 
     func requestKeychainReset() {
-        guard let device = bootedDevice else { return }
+        guard let device = bootedDevice, isUnambiguous(device) else { return }
         confirmation = Confirmation(
             title: String(localized: "Reset the keychain?"),
             message: String(localized: "This clears the keychain of every app on \(device.name)."),

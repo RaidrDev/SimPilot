@@ -208,12 +208,33 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(changes, [["shutdown", "b"]])
     }
 
+    func testAFailedCommandReadsTheStateAgain() async throws {
+        let model = try makeModel(devices: [("b", "Booted", true)])
+        await model.refresh()
+        // It shuts the simulator down, but times out before saying so.
+        let after = deviceListJSON([("b", "Shutdown", true)])
+        let previous = fake.handler
+        fake.handler = { [fake] arguments in
+            if arguments.first == "shutdown" {
+                throw SimctlError(arguments: arguments, status: -1, message: "stopped")
+            }
+            if arguments.first == "list", fake.commands.contains(["shutdown", "b"]) { return after }
+            return try await previous(arguments)
+        }
+        model.requestShutdown()
+        await model.confirm()
+        XCTAssertNil(model.bootedDevice)
+        XCTAssertEqual(model.apps, [])
+        XCTAssertEqual(model.notice, Notice(text: "stopped", isError: true))
+    }
+
     func testWithoutWindowTitlesTheSimulatorHasToBeChosen() async throws {
         let model = try makeModel(devices: [("a", "Booted", true), ("b", "Booted", true)])
         model.canReadWindowTitles = false
         await model.refresh()
         model.requestShutdown()
         model.requestUninstall()
+        model.requestKeychainReset()
         XCTAssertNil(model.confirmation)
         XCTAssertEqual(model.notice?.isError, true)
         // Choosing the one already selected counts.
