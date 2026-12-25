@@ -43,7 +43,9 @@ enum SimctlParser {
             let name = [info["CFBundleDisplayName"], info["CFBundleName"]]
                 .compactMap { $0 as? String }
                 .first { !$0.isEmpty }
-            return SimApp(bundleIdentifier: bundleIdentifier, name: name ?? bundleIdentifier)
+            return SimApp(
+                bundleIdentifier: bundleIdentifier, name: name ?? bundleIdentifier,
+                version: info["CFBundleVersion"] as? String, bundlePath: info["Path"] as? String)
         }
         .sorted {
             let names = $0.name.localizedStandardCompare($1.name)

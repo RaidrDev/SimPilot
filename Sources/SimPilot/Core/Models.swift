@@ -27,6 +27,9 @@ struct SimDevice: Identifiable, Hashable, Sendable {
 struct SimApp: Identifiable, Hashable, Sendable {
     let bundleIdentifier: String
     let name: String
+    var version: String?
+    /// The installed `.app` bundle on the Mac's disk, where its icon lives.
+    var bundlePath: String?
 
     var id: String { bundleIdentifier }
 }

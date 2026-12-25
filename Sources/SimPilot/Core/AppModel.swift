@@ -38,6 +38,7 @@ final class AppModel {
     private(set) var isBusy = false
     /// The `udid/bundle id` whose preferences were last asked for.
     private var defaultsRequest: String?
+    private var bootedUDIDs: Set<String> = []
     private var showsDefaults = false
     var notice: Notice?
     var confirmation: Confirmation?
@@ -82,8 +83,16 @@ final class AppModel {
 
     private func reload() async throws {
         devices = try await service.devices()
+        let booted = iosDevices.filter(\.isBooted)
+        let justBooted = booted.filter { !bootedUDIDs.contains($0.udid) }
+        let wentAway = selectedUDID.map { bootedUDIDs.contains($0) && bootedDevice == nil } ?? false
+        bootedUDIDs = Set(booted.map(\.udid))
         if !iosDevices.contains(where: { $0.udid == selectedUDID }) {
-            selectedUDID = (iosDevices.first(where: \.isBooted) ?? iosDevices.first)?.udid
+            selectedUDID = (booted.first ?? iosDevices.first)?.udid
+            clearDeviceState()
+        } else if bootedDevice == nil, let next = justBooted.first ?? (wentAway ? booted.first : nil) {
+            // Follow what is running: a simulator booted from Xcode shouldn't need picking.
+            selectedUDID = next.udid
             clearDeviceState()
         }
         try await loadSelectedDevice()
@@ -179,6 +188,14 @@ final class AppModel {
         await onApp(String(localized: "App relaunched in \(language.tag).")) { udid, app in
             try await service.relaunch(app, on: udid, language: language)
         }
+    }
+
+    func launch() async {
+        await onApp { udid, app in try await service.launch(app, on: udid) }
+    }
+
+    func terminate() async {
+        await onApp { udid, app in try await service.stop(app, on: udid) }
     }
 
     func cleanStatusBar() async {

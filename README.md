@@ -1,27 +1,32 @@
 # SimPilot
 
-A macOS menu bar app for the everyday chores of the iOS Simulator: QA toggles, screenshots,
-sandbox inspection, deep links, push notifications and disk cleanup. A small, open source
-alternative to RocketSim, built on `xcrun simctl`. No Xcode plugin, no Electron, no network.
+A side window for the iOS Simulator: QA toggles, screenshots, app sandbox tools, deep links,
+push notifications and disk cleanup. A small, open source alternative to RocketSim, built on
+`xcrun simctl`. No Xcode plugin, no Electron, no network.
 
-<img src="docs/panel.png" width="380" alt="The SimPilot menu bar panel: simulator and app pickers, appearance, Dynamic Type, language, status bar and screenshot buttons">
+<img src="docs/panel.png" width="280" alt="The SimPilot side window: toolbar, simulator, app card and quick actions">
+
+## How it looks
+
+When Simulator is in front, SimPilot docks a narrow window beside it, on whichever side has
+room. The same actions are in the menu bar item, where you can also turn the side window off
+or open it on its own, for instance to boot a simulator.
 
 ## What it does
 
-- **Simulators and apps:** pick an iOS simulator, boot it or shut it down, and pick one of its
+- **Simulator and app:** pick an iOS simulator, boot it or shut it down, and pick one of its
   user-installed apps.
-- **One-click QA:** light or dark appearance; Dynamic Type at Standard, Large or the largest
-  accessibility size; relaunch the app in `en-US`, `es-ES` or any language you type; a clean
-  status bar for screenshots (9:41, full battery and signal) and back.
-- **Screenshots:** straight to the clipboard, or saved as PNG.
-- **App sandbox:** open the data container in Finder, browse and delete `UserDefaults` keys,
-  reset the simulator's keychain, uninstall the app.
-- **Quick tests:** deep and universal links with favorites per app; simulated push
-  notifications with an editable JSON payload and saved presets.
-- **Disk cleanup:** see what each simulator takes up, delete the unavailable ones, or delete a
-  shut down one. Destructive actions ask first.
+- **Captures:** screenshot to the clipboard or PNG; a clean status bar (9:41, full battery and
+  signal) and back.
+- **Quick actions:** relaunch in another language; launch, terminate or uninstall the app; open
+  its data folder; reset the simulator's keychain.
+- **User Defaults editor:** a separate window to search and delete keys.
+- **Deep links and push:** saved per app, run with one click.
+- **Display:** light or dark, and Dynamic Type at Standard, Large or the largest accessibility size.
+- **Disk:** see what each simulator takes up and delete the unavailable or shut down ones.
 
-In English and Spanish. Requires macOS 14 or later and Xcode with an iOS Simulator runtime.
+Destructive actions ask first. In English and Spanish. Requires macOS 14 or later and Xcode with
+an iOS Simulator runtime. Following the Simulator window needs no privacy permission.
 
 ## Build
 
@@ -51,7 +56,8 @@ The tests use a fake `simctl`, so they never boot, change or delete a simulator 
 
 ## Shared presets: `.simpilot.json`
 
-Keep a file like this next to your project and load it from **Test → Import .simpilot.json…**.
+Keep a file like this next to your project and load it with the import button under **Deep Links** or **Push**.
+Right-click a saved link to remove it, or a push preset to edit or remove it.
 Entries with the same name replace the saved ones.
 
 ```json
@@ -83,7 +89,7 @@ Your own presets are stored in `~/Library/Application Support/SimPilot/presets.j
 
 `Sources/SimPilot/Core` holds everything with behavior, behind the `SimctlExecuting` protocol:
 the real implementation runs `xcrun simctl` with `Process`, and tests swap in a fake.
-`UI` is SwiftUI inside a `MenuBarExtra` window, with AppKit only where SwiftUI falls short.
+`UI` is SwiftUI; `App` holds the AppKit parts, mainly the floating panel that follows the Simulator.
 
 ## License
 

@@ -92,6 +92,19 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(model.defaultsEntries.map(\.key), ["key"])
     }
 
+    func testSelectionFollowsASimulatorBootedElsewhere() async throws {
+        let model = try makeModel(devices: [("a", "Shutdown", true), ("b", "Shutdown", true)])
+        await model.refresh()
+        XCTAssertEqual(model.selectedUDID, "a")
+        let later = deviceListJSON([("a", "Shutdown", true), ("b", "Booted", true)])
+        fake.handler = { $0.first == "list" ? later : Data("{}".utf8) }
+        await model.refresh()
+        XCTAssertEqual(model.selectedUDID, "b")
+        await model.selectDevice("a")
+        await model.refresh()
+        XCTAssertEqual(model.selectedUDID, "a", "a shut down simulator picked by hand stays picked")
+    }
+
     func testBadInputNeverReachesSimctl() async throws {
         let model = try makeModel(devices: [("b", "Booted", true)])
         await model.refresh()

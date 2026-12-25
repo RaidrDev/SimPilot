@@ -33,6 +33,13 @@ final class ParserTests: XCTestCase {
         ])
     }
 
+    func testUserAppsKeepVersionAndBundlePath() throws {
+        let plist = Data(#"{ "a.b" = { ApplicationType = User; CFBundleVersion = "7"; Path = "/x/A.app"; }; }"#.utf8)
+        XCTAssertEqual(try SimctlParser.userApps(from: plist), [
+            SimApp(bundleIdentifier: "a.b", name: "a.b", version: "7", bundlePath: "/x/A.app"),
+        ])
+    }
+
     func testEmptyAndBrokenOutput() throws {
         XCTAssertEqual(try SimctlParser.userApps(from: Data("{}".utf8)), [])
         XCTAssertThrowsError(try SimctlParser.userApps(from: Data("( a )".utf8)))

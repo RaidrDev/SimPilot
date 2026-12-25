@@ -5,25 +5,24 @@ struct DiskView: View {
 
     var body: some View {
         let unavailable = DiskCleanup.unavailable(in: model.devices)
-        Group {
-            SectionBox(title: "Disk Usage") {
-                LabeledContent("All simulators") {
-                    Text(verbatim: DiskCleanup.format(DiskCleanup.totalSize(of: model.devices)))
-                }
-                LabeledContent("Unavailable (\(unavailable.count))") {
-                    Text(verbatim: DiskCleanup.format(DiskCleanup.totalSize(of: unavailable)))
-                }
-                Button("Delete Unavailable…", systemImage: "trash", role: .destructive) {
-                    model.requestDeleteUnavailable()
-                }
-                .disabled(unavailable.isEmpty)
+        Card {
+            Header("Disk Usage")
+            LabeledContent("All simulators") {
+                Text(verbatim: DiskCleanup.format(DiskCleanup.totalSize(of: model.devices)))
             }
-            SectionBox(title: "Simulators") {
+            LabeledContent("Unavailable (\(unavailable.count))") {
+                Text(verbatim: DiskCleanup.format(DiskCleanup.totalSize(of: unavailable)))
+            }
+            Button("Delete Unavailable…", systemImage: "trash") { model.requestDeleteUnavailable() }
+                .buttonStyle(TileButtonStyle())
+                .disabled(unavailable.isEmpty)
+            Header("Simulators")
+            ScrollView {
                 LazyVStack(alignment: .leading, spacing: 6) {
                     ForEach(DiskCleanup.largestFirst(model.devices)) { device in
                         HStack {
                             VStack(alignment: .leading) {
-                                Text(verbatim: device.name)
+                                Text(verbatim: device.name).lineLimit(1)
                                 Text(verbatim: device.runtimeName)
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
@@ -41,7 +40,7 @@ struct DiskView: View {
                     }
                 }
             }
+            .frame(height: 220)
         }
-        .disabled(model.isBusy)
     }
 }

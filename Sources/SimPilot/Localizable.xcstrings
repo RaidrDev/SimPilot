@@ -31,12 +31,35 @@
         }
       }
     },
+    "9:41" : {
+      "shouldTranslate" : false
+    },
     "AX Max" : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "AX máx."
+          }
+        }
+      }
+    },
+    "Add Deeplink" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Añadir deep link"
+          }
+        }
+      }
+    },
+    "Add Push" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Añadir push"
           }
         }
       }
@@ -51,12 +74,12 @@
         }
       }
     },
-    "App" : {
+    "App Actions" : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "App"
+            "value" : "Acciones de la app"
           }
         }
       }
@@ -131,6 +154,26 @@
         }
       }
     },
+    "Captures" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Capturas"
+          }
+        }
+      }
+    },
+    "Choose App" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elegir app"
+          }
+        }
+      }
+    },
     "Clean for Screenshots" : {
       "localizations" : {
         "es" : {
@@ -141,12 +184,32 @@
         }
       }
     },
-    "Copy to Clipboard" : {
+    "Close Side Window" : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Copiar al portapapeles"
+            "value" : "Cerrar ventana lateral"
+          }
+        }
+      }
+    },
+    "Copy" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copiar"
+          }
+        }
+      }
+    },
+    "Copy Screenshot" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copiar captura"
           }
         }
       }
@@ -157,6 +220,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "No se pudo importar %1$@: %2$@"
+          }
+        }
+      }
+    },
+    "Custom…" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otro…"
           }
         }
       }
@@ -261,6 +334,16 @@
         }
       }
     },
+    "Directories" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Carpetas"
+          }
+        }
+      }
+    },
     "Disk" : {
       "localizations" : {
         "es" : {
@@ -281,6 +364,16 @@
         }
       }
     },
+    "Display" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pantalla"
+          }
+        }
+      }
+    },
     "Dynamic Type" : {
       "localizations" : {
         "es" : {
@@ -291,22 +384,22 @@
         }
       }
     },
+    "Edit" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Editar"
+          }
+        }
+      }
+    },
     "Favorite name" : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Nombre del favorito"
-          }
-        }
-      }
-    },
-    "Filter keys" : {
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Filtrar claves"
           }
         }
       }
@@ -351,12 +444,52 @@
         }
       }
     },
+    "Launch" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abrir app"
+          }
+        }
+      }
+    },
+    "Lifecycle" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ciclo de vida"
+          }
+        }
+      }
+    },
     "Light" : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Claro"
+          }
+        }
+      }
+    },
+    "More" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Más"
+          }
+        }
+      }
+    },
+    "No app" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sin app"
           }
         }
       }
@@ -431,22 +564,32 @@
         }
       }
     },
+    "Open Side Window" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abrir ventana lateral"
+          }
+        }
+      }
+    },
+    "PNG…" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PNG…"
+          }
+        }
+      }
+    },
     "Preset name" : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Nombre del preset"
-          }
-        }
-      }
-    },
-    "Presets" : {
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Presets"
           }
         }
       }
@@ -501,22 +644,22 @@
         }
       }
     },
-    "QA" : {
+    "Quick Actions" : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "QA"
+            "value" : "Acciones rápidas"
           }
         }
       }
     },
-    "Quit" : {
+    "Quit SimPilot" : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Salir"
+            "value" : "Salir de SimPilot"
           }
         }
       }
@@ -541,16 +684,6 @@
         }
       }
     },
-    "Relaunches the selected app in that language. The simulator's settings don't change." : {
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Relanza la app elegida en ese idioma. Los ajustes del simulador no cambian."
-          }
-        }
-      }
-    },
     "Reload" : {
       "localizations" : {
         "es" : {
@@ -567,16 +700,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Quitar"
-          }
-        }
-      }
-    },
-    "Remove Preset" : {
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Quitar preset"
           }
         }
       }
@@ -661,42 +784,22 @@
         }
       }
     },
-    "Sandbox" : {
+    "Save" : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sandbox"
+            "value" : "Guardar"
           }
         }
       }
     },
-    "Save Favorite" : {
+    "Save Screenshot…" : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Guardar favorito"
-          }
-        }
-      }
-    },
-    "Save PNG…" : {
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Guardar PNG…"
-          }
-        }
-      }
-    },
-    "Save Preset" : {
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Guardar preset"
+            "value" : "Guardar captura…"
           }
         }
       }
@@ -731,12 +834,12 @@
         }
       }
     },
-    "Section" : {
+    "Search" : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sección"
+            "value" : "Buscar"
           }
         }
       }
@@ -747,6 +850,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Enviar"
+          }
+        }
+      }
+    },
+    "Send %@" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enviar %@"
+          }
+        }
+      }
+    },
+    "Show Side Window with Simulator" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostrar ventana lateral con el Simulador"
           }
         }
       }
@@ -773,16 +896,6 @@
     },
     "SimPilot" : {
       "shouldTranslate" : false
-    },
-    "Simulator" : {
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Simulador"
-          }
-        }
-      }
     },
     "Simulators" : {
       "localizations" : {
@@ -834,12 +947,12 @@
         }
       }
     },
-    "Test" : {
+    "Terminate" : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Pruebas"
+            "value" : "Cerrar app"
           }
         }
       }
@@ -944,12 +1057,32 @@
         }
       }
     },
-    "UserDefaults" : {
+    "User Defaults" : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "UserDefaults"
+            "value" : "User Defaults"
+          }
+        }
+      }
+    },
+    "User Defaults Editor" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Editor de User Defaults"
+          }
+        }
+      }
+    },
+    "Version %@" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Versión %@"
           }
         }
       }

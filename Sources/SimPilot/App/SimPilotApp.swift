@@ -2,15 +2,24 @@ import SwiftUI
 
 @main
 struct SimPilotApp: App {
-    @State private var model = AppModel(
-        simctl: ProcessSimctlExecutor(),
-        presetStore: PresetStore(file: PresetStore.defaultFile),
-        platform: .mac)
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
     var body: some Scene {
         MenuBarExtra("SimPilot", systemImage: "iphone.gen3.radiowaves.left.and.right") {
-            PanelView(model: model)
+            MenuContent(model: delegate.model, windows: delegate.windows)
         }
-        .menuBarExtraStyle(.window)
+    }
+}
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    let model = AppModel(
+        simctl: ProcessSimctlExecutor(),
+        presetStore: PresetStore(file: PresetStore.defaultFile),
+        platform: .mac)
+    lazy var windows = WindowController(model: model)
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        windows.start()
     }
 }

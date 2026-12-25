@@ -47,6 +47,15 @@ struct SimulatorService: Sendable {
             ["launch", "--terminate-running-process", udid, bundleIdentifier] + language.launchArguments)
     }
 
+    func launch(_ bundleIdentifier: String, on udid: String) async throws {
+        try await simctl.run(["launch", udid, bundleIdentifier])
+    }
+
+    /// Like `terminate`, but reports failures: the user asked for it.
+    func stop(_ bundleIdentifier: String, on udid: String) async throws {
+        try await simctl.run(["terminate", udid, bundleIdentifier])
+    }
+
     func cleanStatusBar(on udid: String) async throws {
         try await simctl.run([
             "status_bar", udid, "override",
