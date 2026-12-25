@@ -9,7 +9,16 @@ var cli = AgentCLI(
     owner: Owner.resolve(environment: environment, directory: directory),
     directory: directory)
 
-cli.ui = AccessibilitySimulatorUI()
+// SimPilot.app carries the runner's sources beside this command, which may be run through a link.
+let executable = (Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0])).resolvingSymlinksInPath()
+let sources = environment["SIMPILOT_RUNNER_SOURCES"].map { URL(fileURLWithPath: $0) }
+    ?? executable.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Resources/Runner")
+let support = URL.applicationSupportDirectory.appendingPathComponent("SimPilot/runner")
+let registry = cli.claims.registry
+cli.ui = RunnerSimulatorUI(
+    runners: RunnerStore(sources: sources, directory: support),
+    simctl: cli.claims.service.simctl,
+    lastApp: { SessionStore(registry: registry).load($0).app })
 
 let output = await cli.run(Array(CommandLine.arguments.dropFirst()))
 print(output.text)

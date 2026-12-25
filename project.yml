@@ -27,6 +27,18 @@ targets:
         CFBundleDisplayName: SimPilot
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+    postCompileScripts:
+      # The runner that drives apps inside a simulator, as sources: `simpilot` builds it with
+      # the Xcode it finds, so it always matches.
+      - name: Bundle the runner
+        basedOnDependencyAnalysis: false
+        script: |
+          set -e
+          out="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/Runner"
+          rm -rf "$out"
+          mkdir -p "$out"
+          cp -R "$SRCROOT/Runner/Host" "$SRCROOT/Runner/Tests" "$SRCROOT/Runner/project.yml" "$out"
+          PATH="$PATH:/opt/homebrew/bin:/usr/local/bin" xcodegen generate --quiet --spec "$out/project.yml" --project "$out"
     dependencies:
       - target: SimPilotCLI
         embed: true
@@ -39,6 +51,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: dev.raidr.simpilot
         PRODUCT_NAME: SimPilot
         MARKETING_VERSION: "0.1.0"
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
         CURRENT_PROJECT_VERSION: "1"
         SWIFT_EMIT_LOC_STRINGS: YES
 

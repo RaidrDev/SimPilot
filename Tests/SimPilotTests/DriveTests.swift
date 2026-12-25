@@ -31,14 +31,12 @@ private final class FakeApp: SimulatorUI, @unchecked Sendable {
         func submit() throws { app.presses.append("return") }
     }
 
-    /// Only a deep read shows these, like the inside of a web view.
-    var hidden: [UIElement] = []
-    private(set) var deepReads = 0
+    private(set) var prepared = 0
+    private(set) var stopped: [String] = []
 
-    func screen(of device: SimDevice, deep: Bool) async throws -> UIScreen {
-        if deep { deepReads += 1 }
-        return Screen(elements: elements + (deep ? hidden : []), app: self)
-    }
+    func prepare(_ device: SimDevice) async throws { prepared += 1 }
+    func stop(udid: String) { stopped.append(udid) }
+    func screen(of device: SimDevice) async throws -> UIScreen { Screen(elements: elements, app: self) }
 }
 
 final class DriveTests: XCTestCase {
@@ -131,17 +129,11 @@ final class DriveTests: XCTestCase {
         XCTAssertTrue(text.hasSuffix("type #name Ada --submit\n"), text)
     }
 
-    func testWhatTheTreeHidesIsFoundByLookingDeeper() async {
-        app.hidden = [UIElement(kind: .button, label: "Web button")]
+    func testTheRunnerStartsBeforeTheAppAndStopsOnRelease() async {
         _ = await run("launch", "--bundle", "com.x")
-        let shallow = await run("look")
-        XCTAssertFalse(shallow.text.contains("Web button"))
-        XCTAssertEqual(app.deepReads, 0, "a full screen isn't read twice")
-        let tap = await run("tap", "Web button")
-        XCTAssertEqual(tap.status, 0, tap.text)
-        XCTAssertEqual(app.presses, ["Web button"])
-        let wait = await run("wait", "Web button", "--timeout", "3")
-        XCTAssertEqual(wait.status, 0)
+        XCTAssertEqual(app.prepared, 1)
+        _ = await run("release")
+        XCTAssertEqual(app.stopped, ["d"])
     }
 
     func testADisabledButtonIsNotTapped() async {
@@ -197,18 +189,6 @@ final class DriveTests: XCTestCase {
         try "release\n".write(to: file, atomically: true, encoding: .utf8)
         let refused = await run("run", "b.flow")
         XCTAssertEqual(refused.status, 64)
-    }
-
-    func testTheKeyboardIsOneLine() {
-        let button = { (label: String, id: String) in UIElement(kind: .button, label: label, identifier: id) }
-        let screen = [button("Back", ""), UIElement(kind: .field, label: "Name")]
-            + "qwertyuiopasdfghjkl".map { button(String($0), "") }
-            + [button("shift", "shift"), button("delete", "delete"), button(" ", "space"), button("intro", "Return"),
-               button("Next", "Next:"), button("Dictate", "dictation")]
-        XCTAssertEqual(UIElement.keyboardRange(in: screen), 2...(screen.count - 1))
-        XCTAssertNil(UIElement.keyboardRange(in: [button("1", ""), button("2", ""), button("OK", "")]))
-        let below = screen + [UIElement(kind: .text, label: "Footer")]
-        XCTAssertEqual(UIElement.keyboardRange(in: below)?.upperBound, screen.count - 1)
     }
 
     func testFlowWordsSurviveQuoting() throws {

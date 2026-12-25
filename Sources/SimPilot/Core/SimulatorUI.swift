@@ -12,23 +12,8 @@ struct UIElement: Codable, Equatable, Sendable {
     var identifier: String = ""
     var enabled = true
 
-    /// Where the software keyboard is in a screen's elements. Its forty keys would bury
-    /// everything else, and typing doesn't go through them.
-    static func keyboardRange(in elements: [UIElement]) -> ClosedRange<Int>? {
-        let keys = elements.indices.filter { elements[$0].kind == .button && elements[$0].label.count == 1 }
-        guard keys.count >= 10, let first = keys.first, var last = keys.last else { return nil }
-        let others: Set = ["shift", "delete", "more", "Emoji", "space", "Return", "dictation"]
-        for index in elements.indices where index > last {
-            let identifier = elements[index].identifier
-            guard others.contains(identifier) || identifier.hasSuffix(":") || elements[index].label.count == 1
-                    || identifier.isEmpty && elements[index].kind == .button else { break }
-            last = index
-        }
-        // The suggestions above the keys come unnamed as controls.
-        var start = first
-        while start > 0, elements[start - 1].kind == .other { start -= 1 }
-        return start...last
-    }
+    /// The line that stands for the software keyboard, as the runner reports it.
+    static let keyboardShown = "keyboard shown"
 
     /// `button "Continue" #continue =1`
     var description: String {
@@ -63,9 +48,16 @@ protocol UIScreen: Sendable {
 
 /// Reads simulators' screens. Behind a protocol so tests need no Simulator.
 protocol SimulatorUI: Sendable {
-    /// `deep` also asks point by point, which finds what the tree leaves out (web views, some
-    /// bars) and takes a couple of seconds.
-    func screen(of device: SimDevice, deep: Bool) async throws -> UIScreen
+    /// Gets ready to read a simulator, before an app is launched on it.
+    func prepare(_ device: SimDevice) async throws
+    func screen(of device: SimDevice) async throws -> UIScreen
+    /// Lets go of a simulator that is being given back.
+    func stop(udid: String)
+}
+
+extension SimulatorUI {
+    func prepare(_ device: SimDevice) async throws {}
+    func stop(udid: String) {}
 }
 
 struct UIError: LocalizedError, Equatable {

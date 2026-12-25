@@ -65,7 +65,10 @@ enum SimctlParser {
             throw CocoaError(.propertyListReadCorrupt)
         }
         return entries.compactMap { bundleIdentifier, info -> SimApp? in
-            guard info["ApplicationType"] as? String == "User" else { return nil }
+            // SimPilot's runner is a tool, not one of the user's apps.
+            guard info["ApplicationType"] as? String == "User",
+                  !bundleIdentifier.hasPrefix(RunnerStore.bundlePrefix)
+            else { return nil }
             let name = [info["CFBundleDisplayName"], info["CFBundleName"]]
                 .compactMap { $0 as? String }
                 .first { !$0.isEmpty }

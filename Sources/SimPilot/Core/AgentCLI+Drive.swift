@@ -24,7 +24,7 @@ extension AgentCLI {
 
         switch command {
         case "look":
-            let elements = try await driver.settled(device, deep: arguments.flag("deep"))
+            let elements = try await driver.settled(device)
             let match = arguments["match"]
             output = UIDriver.rows(elements).filter { row in
                 match.map { row.localizedCaseInsensitiveContains($0) } ?? true
@@ -42,31 +42,30 @@ extension AgentCLI {
             step = ["wait", target] + (gone ? ["--gone"] : [])
         default:
             let before: UIScreen
-            var deep = false
             switch command {
             case "tap":
-                let found = try await driver.find(
+                let found: Int
+                (before, found) = try await driver.find(
                     try arguments.required(1, "what to tap"), on: device, seen: session.seen)
-                (before, deep) = (found.0, found.deep)
-                let element = before.elements[found.1]
+                let element = before.elements[found]
                 guard element.enabled else { throw UIError(message: "\(element.description) can't be tapped.") }
-                step = ["tap", Self.selector(found.1, in: before.elements)]
-                try before.press(found.1)
+                step = ["tap", Self.selector(found, in: before.elements)]
+                try before.press(found)
             case "type":
                 let target = try arguments.required(1, "the field")
                 let text = try arguments.required(2, "the text")
-                let found = try await driver.find(target, on: device, seen: session.seen)
-                (before, deep) = (found.0, found.deep)
-                step = ["type", Self.selector(found.1, in: before.elements), text]
+                let found: Int
+                (before, found) = try await driver.find(target, on: device, seen: session.seen)
+                step = ["type", Self.selector(found, in: before.elements), text]
                     + (arguments.flag("submit") ? ["--submit"] : [])
-                try before.setText(text, at: found.1)
+                try before.setText(text, at: found)
                 if arguments.flag("submit") {
                     // The keyboard takes a moment to come up.
                     _ = try await driver.settled(device)
-                    try await driver.ui.screen(of: device, deep: false).submit()
+                    try await driver.ui.screen(of: device).submit()
                 }
             case "submit":
-                before = try await driver.read(device)
+                before = try await driver.ui.screen(of: device)
                 step = ["submit"]
                 try before.submit()
             default:
@@ -77,15 +76,15 @@ extension AgentCLI {
                 var index: Int?
                 if let target = arguments["in"] {
                     let found = try await driver.find(target, on: device, seen: session.seen)
-                    (before, index, deep) = (found.0, found.1, found.deep)
+                    (before, index) = (found.0, found.1)
                 } else {
-                    before = try await driver.read(device)
+                    before = try await driver.ui.screen(of: device)
                 }
                 try before.scroll(direction, at: index)
                 step = ["scroll", name] + (index.map { ["--in", Self.selector($0, in: before.elements)] } ?? [])
             }
             try await pause(.milliseconds(300))
-            let after = try await driver.settled(device, deep: deep)
+            let after = try await driver.settled(device)
             try await checkAlive(session, on: device)
             output = UIDriver.changes(from: before.elements, to: after)
             session.seen = after

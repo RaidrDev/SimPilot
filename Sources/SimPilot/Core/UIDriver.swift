@@ -11,27 +11,10 @@ struct UIDriver: Sendable {
         elements.enumerated().map { "@\($0.offset + 1) \($0.element.description)" }
     }
 
-    /// So little is listed that there is probably more to find.
-    static func isSparse(_ elements: [UIElement]) -> Bool {
-        elements.filter { $0.kind != .other }.count < 4
-    }
-
-    /// The screen as it is now, read deeply when asked to or when it looks empty.
-    func read(_ device: SimDevice, deep: Bool = false) async throws -> UIScreen {
-        let screen = try await ui.screen(of: device, deep: deep)
-        guard !deep, Self.isSparse(screen.elements) else { return screen }
-        return try await ui.screen(of: device, deep: true)
-    }
-
-    /// The screen that has `target`, looking deeper if the tree doesn't show it.
-    func find(_ target: String, on device: SimDevice, seen: [UIElement]) async throws -> (UIScreen, Int, deep: Bool) {
-        let screen = try await ui.screen(of: device, deep: false)
-        do {
-            return (screen, try Self.resolve(target, in: screen.elements, seen: seen), false)
-        } catch let error as UIError where !error.message.contains("matches several") {
-            let deeper = try await ui.screen(of: device, deep: true)
-            return (deeper, try Self.resolve(target, in: deeper.elements, seen: seen), true)
-        }
+    /// The screen as it is now, and where `target` is on it.
+    func find(_ target: String, on device: SimDevice, seen: [UIElement]) async throws -> (UIScreen, Int) {
+        let screen = try await ui.screen(of: device)
+        return (screen, try Self.resolve(target, in: screen.elements, seen: seen))
     }
 
     /// Finds `@3`, `#identifier`, an exact label, then a label containing the text.
@@ -77,21 +60,22 @@ struct UIDriver: Sendable {
                     + "Run `simpilot look` and use @n.")
             }
         }
-        throw UIError(message: "Nothing on screen matches “\(target)”.")
+        let covered = elements.contains { $0.label == UIElement.keyboardShown }
+        throw UIError(message: "Nothing on screen matches “\(target)”."
+            + (covered ? " The keyboard covers part of the screen: `simpilot submit` closes it." : ""))
     }
 
     /// The screen once two reads in a row agree, or after about five seconds.
-    func settled(_ device: SimDevice, deep: Bool = false) async throws -> [UIElement] {
-        var previous = try await ui.screen(of: device, deep: false).elements
+    func settled(_ device: SimDevice) async throws -> [UIElement] {
+        var previous = try await ui.screen(of: device).elements
         for _ in 0..<20 {
             try await pause(Self.step)
-            let current = try await ui.screen(of: device, deep: false).elements
+            let current = try await ui.screen(of: device).elements
             let same = current == previous
             previous = current
             if same { break }
         }
-        guard deep || Self.isSparse(previous) else { return previous }
-        return try await ui.screen(of: device, deep: true).elements
+        return previous
     }
 
     /// The first screen where `target` is there, or gone.
@@ -106,13 +90,12 @@ struct UIDriver: Sendable {
             }
         }
         let attempts = max(1, Int(seconds / 0.25))
+        // Reads take time of their own, so the clock decides too.
+        let deadline = ContinuousClock.now + .seconds(seconds)
         for attempt in 0...attempts {
-            var elements = try await ui.screen(of: device, deep: false).elements
-            // Deep reads are slow: now and then while it is missing, and before calling it gone.
-            if !has(elements), gone || attempt % 8 == 4 || attempt == attempts {
-                elements = try await ui.screen(of: device, deep: true).elements
-            }
+            let elements = try await ui.screen(of: device).elements
             if has(elements) != gone { return elements }
+            if ContinuousClock.now >= deadline { break }
             if attempt < attempts { try await pause(Self.step) }
         }
         throw UIError(message: gone

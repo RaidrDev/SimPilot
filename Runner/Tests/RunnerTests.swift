@@ -1,0 +1,208 @@
+import XCTest
+
+/// One long test that answers `simpilot`: one JSON line in, one JSON line out, per connection.
+final class RunnerTests: XCTestCase {
+    /// Gives the simulator back when nobody has asked for anything in a while.
+    private static let idleMinutes: Int32 = 30
+
+    private let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+    /// What the last screen came from: points are relative to it.
+    private var front: XCUIApplication?
+
+    func testServe() throws {
+        continueAfterFailure = true
+        guard let portFile = ProcessInfo.processInfo.environment["SIMPILOT_PORT_FILE"] else {
+            throw XCTSkip("Run by `simpilot`.")
+        }
+        let server = socket(AF_INET, SOCK_STREAM, 0)
+        var address = sockaddr_in()
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let ready = withUnsafeMutablePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                // Port 0: the system picks a free one.
+                bind(server, $0, length) == 0 && listen(server, 4) == 0 && getsockname(server, $0, &length) == 0
+            }
+        }
+        XCTAssertTrue(ready)
+        try String(UInt16(bigEndian: address.sin_port)).write(toFile: portFile, atomically: true, encoding: .utf8)
+        defer { close(server) }
+
+        while true {
+            var waiting = pollfd(fd: server, events: Int16(POLLIN), revents: 0)
+            guard poll(&waiting, 1, Self.idleMinutes * 60_000) > 0 else { return }
+            let client = accept(server, nil, nil)
+            defer { close(client) }
+            var data = Data()
+            var buffer = [UInt8](repeating: 0, count: 4096)
+            while !data.contains(0x0A), data.count < 1_000_000 {
+                let count = read(client, &buffer, buffer.count)
+                guard count > 0 else { break }
+                data.append(contentsOf: buffer.prefix(count))
+            }
+            // Anything that isn't a request of ours is dropped.
+            guard let request = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                  let command = request["command"] as? String
+            else { continue }
+            var answer = (try? JSONSerialization.data(withJSONObject: handle(command, request))) ?? Data()
+            answer.append(0x0A)
+            answer.withUnsafeBytes { bytes in
+                var sent = 0
+                while sent < bytes.count {
+                    let count = write(client, bytes.baseAddress! + sent, bytes.count - sent)
+                    guard count > 0 else { break }
+                    sent += count
+                }
+            }
+            if command == "quit" { return }
+        }
+    }
+
+    private func handle(_ command: String, _ request: [String: Any]) -> [String: Any] {
+        let number = { (key: String) in (request[key] as? NSNumber)?.doubleValue ?? 0 }
+        func point(_ x: Double, _ y: Double) -> XCUICoordinate {
+            (front ?? springboard).coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: y))
+        }
+        switch command {
+        case "screen":
+            return screen(apps: request["apps"] as? [String] ?? [])
+        case "activate":
+            XCUIApplication(bundleIdentifier: request["app"] as? String ?? "").activate()
+        case "tap":
+            point(number("x"), number("y")).tap()
+        case "type":
+            // Tapping the far corner leaves the cursor after the last character.
+            point(number("x"), number("y")).tap()
+            let erase = String(repeating: XCUIKeyboardKey.delete.rawValue, count: Int(number("erase")))
+            let text = erase + (request["text"] as? String ?? "")
+            guard let app = front, app.keyboards.firstMatch.waitForExistence(timeout: 3) else {
+                return ["error": "No keyboard came up: is that a text field?"]
+            }
+            app.typeText(text)
+        case "submit":
+            guard let app = front, app.keyboards.firstMatch.exists else { return ["error": "No keyboard is showing."] }
+            app.typeText("\n")
+        case "drag":
+            point(number("x"), number("y"))
+                .press(forDuration: 0.05, thenDragTo: point(number("toX"), number("toY")))
+        case "ping", "quit":
+            break
+        default:
+            return ["error": "Unknown request “\(command)”."]
+        }
+        return [:]
+    }
+
+    /// The system's alert when there is one, since nothing else can be touched; else the app in front.
+    private func screen(apps: [String]) -> [String: Any] {
+        var source = springboard
+        var root: XCUIElement = springboard
+        var app = ""
+        if springboard.alerts.firstMatch.exists {
+            root = springboard.alerts.firstMatch
+        } else if let found = apps.lazy.map({ ($0, XCUIApplication(bundleIdentifier: $0)) })
+            .first(where: { $0.1.state == .runningForeground }) {
+            (app, source) = found
+            root = source
+        }
+        front = source
+        guard let snapshot = try? root.snapshot() else { return ["error": "The screen could not be read."] }
+        var reader = Reader(screen: source.frame)
+        reader.read(snapshot)
+        return ["app": app, "elements": reader.elements]
+    }
+}
+
+/// Turns the accessibility tree into the short list a person would name.
+private struct Reader {
+    let screen: CGRect
+    var elements: [[String: Any]] = []
+    private var keyboardTop = CGFloat.infinity
+
+    init(screen: CGRect) {
+        self.screen = screen
+    }
+
+    mutating func read(_ root: any XCUIElementSnapshot) {
+        keyboardTop = Self.keyboard(in: root)?.frame.minY ?? .infinity
+        walk(root, inControl: false)
+        if keyboardTop != .infinity {
+            elements.append(["kind": "other", "label": "keyboard shown"])
+        }
+    }
+
+    private static func keyboard(in node: any XCUIElementSnapshot) -> (any XCUIElementSnapshot)? {
+        if node.elementType == .keyboard { return node }
+        return node.children.lazy.compactMap(keyboard).first
+    }
+
+    private mutating func walk(_ node: any XCUIElementSnapshot, inControl: Bool) {
+        // The keyboard and the word suggestions above it: typing doesn't go through them.
+        if node.elementType == .keyboard || node.identifier == "SystemInputAssistantView" { return }
+        let kind: String = switch node.elementType {
+        case .button, .link, .menuItem, .radioButton, .popUpButton, .menuButton, .tab: "button"
+        case .staticText: "text"
+        case .textField, .secureTextField, .searchField, .textView: "field"
+        case .switch, .toggle, .checkBox: "switch"
+        case .slider: "slider"
+        case .image: "image"
+        case .navigationBar: "heading"
+        default: "other"
+        }
+        let control = ["button", "field", "switch", "slider"].contains(kind)
+        add(node, kind: kind, control: control, inControl: inControl)
+        for child in node.children {
+            walk(child, inControl: inControl || control)
+        }
+    }
+
+    private mutating func add(_ node: any XCUIElementSnapshot, kind: String, control: Bool, inControl: Bool) {
+        let frame = node.frame
+        let centre = CGPoint(x: frame.midX, y: frame.midY)
+        // Off screen, or under the keyboard: it can't be touched.
+        guard screen.contains(centre), centre.y < keyboardTop,
+              node.elementType != .application, node.elementType != .tabBar
+        else { return }
+        // What a control is made of says nothing more than the control.
+        guard !inControl || control else { return }
+
+        var label = node.label
+        if label.isEmpty { label = node.title }
+        var value = node.value.map { "\($0)" } ?? ""
+        let identifier = node.identifier
+        if kind == "heading", label.isEmpty { label = identifier }
+        var erase = 0
+        if kind == "field" {
+            // An empty field reports its placeholder as its value.
+            let placeholder = node.placeholderValue ?? ""
+            if value.isEmpty { value = placeholder }
+            erase = value == placeholder ? 0 : value.count
+        }
+        if label == value, kind != "field" { value = "" }
+        if kind == "text" || kind == "other", label.isEmpty { (label, value) = (value, "") }
+
+        switch kind {
+        case "image", "other":
+            // Unnamed decoration, and scroll bars (“0 %”).
+            guard !label.isEmpty, value.range(of: "^[0-9]+\\s?%$", options: .regularExpression) == nil
+            else { return }
+        case "field", "switch", "slider":
+            if inControl, label.isEmpty, identifier.isEmpty { return }
+        default:
+            guard !label.isEmpty || !identifier.isEmpty else { return }
+        }
+        // Web pages describe one thing twice, nested.
+        if kind == "text" || kind == "other", elements.contains(where: {
+            $0["label"] as? String == label && abs(($0["y"] as? Double ?? -99) - Double(centre.y)) < 4
+        }) { return }
+
+        elements.append([
+            "kind": kind, "label": label, "value": value,
+            "identifier": identifier == "AdditionalDimmingOverlay" ? "" : identifier,
+            "enabled": node.isEnabled, "erase": erase,
+            "x": Double(centre.x), "y": Double(centre.y),
+            "width": Double(frame.width), "height": Double(frame.height),
+        ])
+    }
+}

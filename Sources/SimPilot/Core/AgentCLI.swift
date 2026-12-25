@@ -33,7 +33,8 @@ struct AgentCLI: Sendable {
     1. `simpilot claim` gives you your own simulator (creates and boots a temporary iPhone) and \
     prints its `udid`. Running it again returns the same one. Use that udid with xcodebuild.
     2. `simpilot install <App.app>`, then `simpilot launch --bundle <id>`, which prints the screen.
-    3. Drive it. No screenshots needed: each command prints only what changed.
+    3. Drive it. No screenshots needed: each command prints only what changed. The first launch on \
+    a simulator takes about 20 s; after that each step takes a few seconds.
        `simpilot tap "Continue"`, `tap #identifier`, `tap @4`, `type #email "a@b.com" --submit`, \
     `scroll down`, `wait "Welcome"`, `look`.
        If the app crashes, the command fails and prints the fatal error.
@@ -64,9 +65,7 @@ struct AgentCLI: Sendable {
       apps                                   User apps on your simulator
 
     Screen (plain text answers)
-      look [--match <text>] [--deep]         What is on screen, one numbered line each.
-                                             --deep asks point by point (web views); automatic
-                                             when little shows or a target isn't found
+      look [--match <text>]                  What is on screen, one numbered line each
       tap <target>                           Target: "Label", #identifier or @number
       type <target> <text> [--submit]        Replaces the field's text; --submit presses return
       submit                                 Presses the keyboard's return key
@@ -141,12 +140,21 @@ struct AgentCLI: Sendable {
             let released = try await claims.release { claim in
                 if let udid { claim.udid == udid } else { claim.owner == me }
             }
-            released.forEach { SessionStore(registry: claims.registry).forget($0.udid) }
+            forget(released.map(\.udid))
             return ["released": released.map(\.udid)]
         case "gc":
-            return ["released": try await claims.collectGarbage().map(\.udid)]
+            let released = try await claims.collectGarbage().map(\.udid)
+            forget(released)
+            return ["released": released]
         default:
             return try await onDevice(command, arguments)
+        }
+    }
+
+    private func forget(_ udids: [String]) {
+        for udid in udids {
+            ui?.stop(udid: udid)
+            SessionStore(registry: claims.registry).forget(udid)
         }
     }
 
@@ -159,6 +167,9 @@ struct AgentCLI: Sendable {
         if command == "run" { return try await runFlow(arguments, on: device).result }
         if command == "save" { return try saveFlow(arguments, on: device) }
         guard let action else { return try await screenCommand(command, arguments, on: device) }
+        // The runner takes the screen while it starts, so it goes first. If it can't, the app
+        // still launches, and reading the screen says why.
+        if command == "launch" || command == "relaunch" { try? await ui?.prepare(device) }
         var result = try await action(device)
 
         switch command {
@@ -391,7 +402,7 @@ struct AgentCLI: Sendable {
 
 /// Positional words, `--name value` options and `--name` flags.
 struct CLIArguments {
-    private static let flags: Set<String> = ["force", "no-boot", "gone", "submit", "deep"]
+    private static let flags: Set<String> = ["force", "no-boot", "gone", "submit"]
     private static let options: Set<String> = [
         "device", "type", "purpose", "bundle", "lang", "appearance", "text-size",
         "out", "languages", "appearances", "sizes", "wait", "match", "in", "timeout", "report", "last",

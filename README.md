@@ -56,7 +56,7 @@ or coordinates:
 
 ```
 $ simpilot launch --bundle com.example.app
-@1 heading "Welcome"
+@1 text "Welcome"
 @2 field ="Email" #email
 @3 button "Continue" #continue (disabled)
 
@@ -67,13 +67,13 @@ $ simpilot type "#email" "a@b.com"
 + @3 button "Continue" #continue
 ```
 
-After an action only the differences are printed. There is also `tap`,
-`type --submit`, `scroll` and `wait`. If the app crashes, the command fails and prints the fatal
-error. Nothing moves the pointer or takes focus, so you can keep working, and several agents can
-drive their own simulators at once.
+After an action only the differences are printed. There is also `type --submit`, `scroll` and
+`wait`. If the app crashes, the command fails and prints the fatal error.
 
-This reads the Simulator's accessibility elements, so **the app your agent runs commands in**
-(Terminal, your editor, the agent app) needs **Privacy & Security → Accessibility**.
+This works through a small runner, an XCUITest that runs **inside** the simulator. It doesn't
+use the Simulator window, the pointer or any Mac permission, so you can keep working and several
+agents can drive their own simulators at once. `simpilot` builds it the first time it is needed
+(and again after an Xcode update); the first launch on a simulator takes about 20 seconds.
 
 ### Flows
 
@@ -96,11 +96,10 @@ did. Flows that target `#identifiers` work in every language; ones that target l
 
 ### Limits
 
-- Simulator.app has to be running with the device's window. A window on another Space (while an
-  app is full screen) or a locked Mac can't be read; `screenshot` still works.
-- No coordinate taps, gestures or per-keystroke typing: `type` sets the field's text.
-- Web views and some bars are found by asking point by point, which takes a couple of seconds.
-- Tested on iOS 26.2.
+- No free coordinate taps or custom gestures yet: you act on elements, and `scroll` drags.
+- An app that never stops animating can make each step slow, because XCUITest waits for it.
+- The runner installs two small apps of its own in the simulator; `simpilot apps` hides them.
+- Tested with Xcode 26.3 and iOS 26.2.
 
 ### Claims
 
