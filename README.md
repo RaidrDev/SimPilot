@@ -39,15 +39,70 @@ default here) loses that permission every time you rebuild.
 ## For agents: `simpilot`
 
 Several agents on one Mac end up acting on each other's simulators. `simpilot` gives each one
-its own, and answers in JSON.
+its own, lets it see and drive the app, and turns what it checked into a test.
 
 ```sh
 simpilot claim                        # a temporary iPhone for this git worktree
 simpilot install build/MyApp.app
-simpilot relaunch --bundle com.example.app --lang es-ES
+simpilot launch --bundle com.example.app
 simpilot shots --bundle com.example.app --out shots --languages en-US,es-ES --sizes standard,max
 simpilot release                      # deletes the temporary iPhone
 ```
+
+### Seeing and driving the app
+
+An agent reads the screen as text, one numbered line per element, so it doesn't need screenshots
+or coordinates:
+
+```
+$ simpilot launch --bundle com.example.app
+@1 heading "Welcome"
+@2 field ="Email" #email
+@3 button "Continue" #continue (disabled)
+
+$ simpilot type "#email" "a@b.com"
+- field ="Email" #email
+- button "Continue" #continue (disabled)
++ @2 field ="a@b.com" #email
++ @3 button "Continue" #continue
+```
+
+After an action only the differences are printed. There is also `tap`,
+`type --submit`, `scroll` and `wait`. If the app crashes, the command fails and prints the fatal
+error. Nothing moves the pointer or takes focus, so you can keep working, and several agents can
+drive their own simulators at once.
+
+This reads the Simulator's accessibility elements, so **the app your agent runs commands in**
+(Terminal, your editor, the agent app) needs **Privacy & Security → Accessibility**.
+
+### Flows
+
+`simpilot save flows/signup.flow` writes down the steps since the last launch. Add what should
+be true, and replay it without an agent:
+
+```
+launch --bundle com.example.app
+type "#email" "a@b.com"
+tap "#continue"
+expect "Check your inbox"
+```
+
+```sh
+simpilot run flows/signup.flow --lang en-US --report build/report
+```
+
+The report is a `report.md` with a screenshot of each step, for you to look over what the agent
+did. Flows that target `#identifiers` work in every language; ones that target labels don't.
+
+### Limits
+
+- Simulator.app has to be running with the device's window. A window on another Space (while an
+  app is full screen) or a locked Mac can't be read; `screenshot` still works.
+- No coordinate taps, gestures or per-keystroke typing: `type` sets the field's text.
+- Web views and some bars are found by asking point by point, which takes a couple of seconds.
+- Tested on iOS 26.2.
+
+### Claims
 
 Install it from the menu bar item (**Install “simpilot” Command**, to `~/.local/bin`), then paste
 **Copy Instructions for Agents** (or `simpilot guide`) into your `CLAUDE.md` or `AGENTS.md`.

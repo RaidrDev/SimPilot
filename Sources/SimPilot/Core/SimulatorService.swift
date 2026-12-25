@@ -42,6 +42,20 @@ struct SimulatorService: Sendable {
                          state: "Shutdown", isAvailable: true, diskSize: 0)
     }
 
+    /// A new simulator covers the screen with keyboard tutorials the first time it types.
+    func silenceKeyboardTips(on udid: String) async {
+        let tips = [
+            ("com.apple.keyboard.preferences", "DidShowContinuousPathIntroduction"),
+            ("com.apple.keyboard.preferences", "KeyboardDidShowProductivityTutorial"),
+            ("com.apple.keyboard.preferences", "DidShowGestureKeyboardIntroduction"),
+            ("com.apple.Preferences", "DidShowContinuousPathIntroduction"),
+            ("com.apple.Preferences", "UIKeyboardDidShowInternationalInfoIntroduction"),
+        ]
+        for (domain, key) in tips {
+            _ = try? await simctl.run(["spawn", udid, "defaults", "write", domain, key, "-bool", "true"])
+        }
+    }
+
     func install(_ appBundle: URL, on udid: String) async throws {
         try await simctl.run(["install", udid, appBundle.path])
     }

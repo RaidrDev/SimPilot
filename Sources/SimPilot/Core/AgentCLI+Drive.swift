@@ -2,7 +2,7 @@ import Foundation
 
 /// Seeing and driving the screen, and the flows made out of it.
 extension AgentCLI {
-    static let screenCommands: Set<String> = ["look", "tap", "type", "scroll", "wait", "logs"]
+    static let screenCommands: Set<String> = ["look", "tap", "type", "submit", "scroll", "wait", "logs"]
 
     private var sessions: SessionStore { SessionStore(registry: claims.registry) }
     private var service: SimulatorService { claims.service }
@@ -24,7 +24,7 @@ extension AgentCLI {
 
         switch command {
         case "look":
-            let elements = try await driver.settled(device)
+            let elements = try await driver.settled(device, deep: arguments.flag("deep"))
             let match = arguments["match"]
             output = UIDriver.rows(elements).filter { row in
                 match.map { row.localizedCaseInsensitiveContains($0) } ?? true
@@ -41,32 +41,51 @@ extension AgentCLI {
             session.seen = elements
             step = ["wait", target] + (gone ? ["--gone"] : [])
         default:
-            let before = try await driver.ui.screen(of: device)
+            let before: UIScreen
+            var deep = false
             switch command {
             case "tap":
-                let index = try UIDriver.resolve(
-                    try arguments.required(1, "what to tap"), in: before.elements, seen: session.seen)
-                step = ["tap", Self.selector(index, in: before.elements)]
-                try before.press(index)
+                let found = try await driver.find(
+                    try arguments.required(1, "what to tap"), on: device, seen: session.seen)
+                (before, deep) = (found.0, found.deep)
+                let element = before.elements[found.1]
+                guard element.enabled else { throw UIError(message: "\(element.description) can't be tapped.") }
+                step = ["tap", Self.selector(found.1, in: before.elements)]
+                try before.press(found.1)
             case "type":
-                let index = try UIDriver.resolve(
-                    try arguments.required(1, "the field"), in: before.elements, seen: session.seen)
+                let target = try arguments.required(1, "the field")
                 let text = try arguments.required(2, "the text")
-                step = ["type", Self.selector(index, in: before.elements), text]
-                try before.setText(text, at: index)
+                let found = try await driver.find(target, on: device, seen: session.seen)
+                (before, deep) = (found.0, found.deep)
+                step = ["type", Self.selector(found.1, in: before.elements), text]
+                    + (arguments.flag("submit") ? ["--submit"] : [])
+                try before.setText(text, at: found.1)
+                if arguments.flag("submit") {
+                    // The keyboard takes a moment to come up.
+                    _ = try await driver.settled(device)
+                    try await driver.ui.screen(of: device, deep: false).submit()
+                }
+            case "submit":
+                before = try await driver.read(device)
+                step = ["submit"]
+                try before.submit()
             default:
                 let name = try arguments.required(1, "up, down, left or right")
                 guard let direction = ScrollDirection(rawValue: name) else {
                     throw UsageError(message: "Scroll up, down, left or right.")
                 }
-                let index = try arguments["in"].map {
-                    try UIDriver.resolve($0, in: before.elements, seen: session.seen)
+                var index: Int?
+                if let target = arguments["in"] {
+                    let found = try await driver.find(target, on: device, seen: session.seen)
+                    (before, index, deep) = (found.0, found.1, found.deep)
+                } else {
+                    before = try await driver.read(device)
                 }
                 try before.scroll(direction, at: index)
                 step = ["scroll", name] + (index.map { ["--in", Self.selector($0, in: before.elements)] } ?? [])
             }
             try await pause(.milliseconds(300))
-            let after = try await driver.settled(device)
+            let after = try await driver.settled(device, deep: deep)
             try await checkAlive(session, on: device)
             output = UIDriver.changes(from: before.elements, to: after)
             session.seen = after

@@ -34,7 +34,7 @@ struct AgentCLI: Sendable {
     prints its `udid`. Running it again returns the same one. Use that udid with xcodebuild.
     2. `simpilot install <App.app>`, then `simpilot launch --bundle <id>`, which prints the screen.
     3. Drive it. No screenshots needed: each command prints only what changed.
-       `simpilot tap "Continue"`, `tap #identifier`, `tap @4`, `type #email "a@b.com"`, \
+       `simpilot tap "Continue"`, `tap #identifier`, `tap @4`, `type #email "a@b.com" --submit`, \
     `scroll down`, `wait "Welcome"`, `look`.
        If the app crashes, the command fails and prints the fatal error.
        `simpilot logs` shows what the app itself logged.
@@ -64,9 +64,12 @@ struct AgentCLI: Sendable {
       apps                                   User apps on your simulator
 
     Screen (plain text answers)
-      look [--match <text>]                  What is on screen, one numbered line each
+      look [--match <text>] [--deep]         What is on screen, one numbered line each.
+                                             --deep asks point by point (web views); automatic
+                                             when little shows or a target isn't found
       tap <target>                           Target: "Label", #identifier or @number
-      type <target> <text>                   Replaces the field's text
+      type <target> <text> [--submit]        Replaces the field's text; --submit presses return
+      submit                                 Presses the keyboard's return key
       scroll up|down|left|right [--in <target>]
       wait <target> [--gone] [--timeout <seconds>]
       logs [--last 2m] [--match <text>]      What the app itself logged
@@ -126,6 +129,7 @@ struct AgentCLI: Sendable {
                 purpose: arguments["purpose"])
             if !arguments.flag("no-boot"), !device.isBooted {
                 try await service.boot(device.udid)
+                if claim.temporary { await service.silenceKeyboardTips(on: device.udid) }
                 device = try ClaimService.find(device.udid, in: await service.devices())
             }
             return Self.describe(device, claim, me: owner, now: claims.now())
@@ -387,7 +391,7 @@ struct AgentCLI: Sendable {
 
 /// Positional words, `--name value` options and `--name` flags.
 struct CLIArguments {
-    private static let flags: Set<String> = ["force", "no-boot", "gone"]
+    private static let flags: Set<String> = ["force", "no-boot", "gone", "submit", "deep"]
     private static let options: Set<String> = [
         "device", "type", "purpose", "bundle", "lang", "appearance", "text-size",
         "out", "languages", "appearances", "sizes", "wait", "match", "in", "timeout", "report", "last",

@@ -11,6 +11,29 @@ struct UIDriver: Sendable {
         elements.enumerated().map { "@\($0.offset + 1) \($0.element.description)" }
     }
 
+    /// So little is listed that there is probably more to find.
+    static func isSparse(_ elements: [UIElement]) -> Bool {
+        elements.filter { $0.kind != .other }.count < 4
+    }
+
+    /// The screen as it is now, read deeply when asked to or when it looks empty.
+    func read(_ device: SimDevice, deep: Bool = false) async throws -> UIScreen {
+        let screen = try await ui.screen(of: device, deep: deep)
+        guard !deep, Self.isSparse(screen.elements) else { return screen }
+        return try await ui.screen(of: device, deep: true)
+    }
+
+    /// The screen that has `target`, looking deeper if the tree doesn't show it.
+    func find(_ target: String, on device: SimDevice, seen: [UIElement]) async throws -> (UIScreen, Int, deep: Bool) {
+        let screen = try await ui.screen(of: device, deep: false)
+        do {
+            return (screen, try Self.resolve(target, in: screen.elements, seen: seen), false)
+        } catch let error as UIError where !error.message.contains("matches several") {
+            let deeper = try await ui.screen(of: device, deep: true)
+            return (deeper, try Self.resolve(target, in: deeper.elements, seen: seen), true)
+        }
+    }
+
     /// Finds `@3`, `#identifier`, an exact label, then a label containing the text.
     /// `seen` is the screen the caller last read: `@3` means its third element, wherever it is now.
     static func resolve(_ target: String, in elements: [UIElement], seen: [UIElement]) throws -> Int {
@@ -36,6 +59,8 @@ struct UIDriver: Sendable {
             [
                 { $0.label == target },
                 { $0.identifier == target },
+                // An empty field shows its placeholder as its value.
+                { $0.kind == .field && $0.value == target },
                 { $0.label.caseInsensitiveCompare(target) == .orderedSame },
                 { $0.label.localizedCaseInsensitiveContains(target) },
             ]
@@ -56,31 +81,38 @@ struct UIDriver: Sendable {
     }
 
     /// The screen once two reads in a row agree, or after about five seconds.
-    func settled(_ device: SimDevice) async throws -> [UIElement] {
-        var previous = try await ui.screen(of: device).elements
+    func settled(_ device: SimDevice, deep: Bool = false) async throws -> [UIElement] {
+        var previous = try await ui.screen(of: device, deep: false).elements
         for _ in 0..<20 {
             try await pause(Self.step)
-            let current = try await ui.screen(of: device).elements
-            if current == previous { return current }
+            let current = try await ui.screen(of: device, deep: false).elements
+            let same = current == previous
             previous = current
+            if same { break }
         }
-        return previous
+        guard deep || Self.isSparse(previous) else { return previous }
+        return try await ui.screen(of: device, deep: true).elements
     }
 
     /// The first screen where `target` is there, or gone.
     func wait(for target: String, gone: Bool, on device: SimDevice, seconds: Double) async throws -> [UIElement] {
-        let attempts = max(1, Int(seconds / 0.25))
-        for attempt in 0...attempts {
-            let elements = try await ui.screen(of: device).elements
-            let present: Bool
+        func has(_ elements: [UIElement]) -> Bool {
             do {
                 _ = try Self.resolve(target, in: elements, seen: elements)
-                present = true
-            } catch let error as UIError {
+                return true
+            } catch {
                 // Several matches still means it is there.
-                present = error.message.contains("matches several")
+                return (error as? UIError)?.message.contains("matches several") == true
             }
-            if present != gone { return elements }
+        }
+        let attempts = max(1, Int(seconds / 0.25))
+        for attempt in 0...attempts {
+            var elements = try await ui.screen(of: device, deep: false).elements
+            // Deep reads are slow: now and then while it is missing, and before calling it gone.
+            if !has(elements), gone || attempt % 8 == 4 || attempt == attempts {
+                elements = try await ui.screen(of: device, deep: true).elements
+            }
+            if has(elements) != gone { return elements }
             if attempt < attempts { try await pause(Self.step) }
         }
         throw UIError(message: gone
