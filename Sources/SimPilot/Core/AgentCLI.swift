@@ -22,6 +22,12 @@ struct AgentCLI: Sendable {
         }
     }
 
+    /// A failed flow is an answer too, with a failing exit status.
+    struct FlowOutcome {
+        let text: String
+        let passed: Bool
+    }
+
     struct UsageError: LocalizedError {
         let message: String
         var errorDescription: String? { message }
@@ -30,6 +36,9 @@ struct AgentCLI: Sendable {
     static let guide = """
     ## Simulators: use `simpilot`
     Other agents share this Mac. Never act on `booted` or on a simulator you did not claim.
+
+    Your simulator belongs to the git project (or folder) you run `simpilot` in: stay in it, or \
+    set `SIMPILOT_OWNER`.
 
     1. `simpilot claim` gives you your own simulator (creates and boots a temporary iPhone) and \
     prints its `udid`. Running it again returns the same one. Use that udid with xcodebuild.
@@ -40,8 +49,10 @@ struct AgentCLI: Sendable {
     `scroll down`, `swipe left "Milk"`, `wait "Welcome"`, `look`. `launch --fresh` starts from a clean install.
        If the app crashes, the command fails and prints the fatal error.
        `simpilot logs` shows what the app itself logged.
-    4. Keep what you verified as a test: `simpilot save flows/signup.flow`, add `expect "…"` \
-    lines, and `simpilot run flows/signup.flow --report build/report` replays it without you.
+    4. Keep what you verified as a test: check it as you go with `simpilot expect "Welcome"` or \
+    `expect "Sound" --value 1`, then `simpilot save flows/signup.flow`. Expect what should be \
+    true, not what a bug shows. `simpilot run flows/signup.flow --report build/report` replays it; \
+    start it with `launch --bundle <id> --fresh` so it runs from a clean install.
     5. Also: `open-url`, `push`, `privacy grant|revoke|reset`, `ui --appearance dark --text-size max`, \
     `status-bar clean`, `screenshot <file.png>`, `shots` for every language and appearance.
     6. `simpilot release` when you finish: it deletes the temporary simulator.
@@ -78,12 +89,17 @@ struct AgentCLI: Sendable {
       swipe up|down|left|right <target>      Moves the finger that way: `swipe left` on a row
                                              reaches its delete action
       wait <target> [--gone] [--timeout <seconds>]
+      expect <target> [--value <v>] [--gone] Checks it (for up to 5 s) and records the check:
+                                             `expect "Sound" --value 1` for a switch that is on
+
+    Targets match, in this order: exact label, identifier, a field's content, label ignoring
+    case, part of a label. Controls win over text. Several matches are an error: use @n.
       logs [--last 2m] [--match <text>]      What the app itself logged
 
     Flows
-      save <file>                            The steps since the last launch
+      save <file>                            The steps since the last launch, `expect`s included
       run <file> [--lang <tag>] [--report <dir>]
-                                             Lines are commands; also expect / expect-gone <target>
+                                             Lines are commands, as typed here
 
     State and tools
       open-url <url>
@@ -110,9 +126,8 @@ struct AgentCLI: Sendable {
             default:
                 let result = try await execute(arguments)
                 if let lines = result as? String { return Output(text: lines, status: 0) }
-                // A failed flow is an answer too, with a failing exit status.
-                let failed = (result as? [String: Any])?["passed"] as? Bool == false
-                return Output(text: Self.encode(result), status: failed ? 1 : 0)
+                if let flow = result as? FlowOutcome { return Output(text: flow.text, status: flow.passed ? 0 : 1) }
+                return Output(text: Self.encode(result), status: 0)
             }
         } catch let error as UsageError {
             return Output(text: Self.encode(["error": error.message]), status: 64)
@@ -177,7 +192,7 @@ struct AgentCLI: Sendable {
         let action = known ? nil : try parse(command, arguments)
         let device = try await claims.device(
             owner: owner, query: arguments["device"], force: arguments.flag("force"))
-        if command == "run" { return try await runFlow(arguments, on: device).result }
+        if command == "run" { return try await runFlow(arguments, on: device) }
         if command == "save" { return try saveFlow(arguments, on: device) }
         guard let action else { return try await screenCommand(command, arguments, on: device) }
         // The runner takes the screen while it starts, so it goes first. If it can't, the app
@@ -431,7 +446,7 @@ struct CLIArguments {
     private static let flags: Set<String> = ["force", "no-boot", "gone", "submit", "fresh", "if-present"]
     private static let options: Set<String> = [
         "device", "type", "purpose", "bundle", "lang", "appearance", "text-size",
-        "out", "languages", "appearances", "sizes", "wait", "match", "in", "timeout", "report", "last",
+        "out", "languages", "appearances", "sizes", "wait", "match", "in", "timeout", "report", "last", "value",
     ]
     private var words: [String] = []
     private var values: [String: String] = [:]

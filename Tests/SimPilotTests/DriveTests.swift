@@ -151,6 +151,39 @@ final class DriveTests: XCTestCase {
         XCTAssertTrue(output.message.contains("Fatal error: boom"), output.message)
     }
 
+    func testExpectChecksValuesAndIsRecorded() async throws {
+        _ = await run("launch", "--bundle", "com.x")
+        _ = await run("type", "name", "Ada")
+        let right = await run("expect", "#name", "--value", "Ada")
+        XCTAssertEqual(right.text, "ok")
+        let wrong = await run("expect", "#name", "--value", "Bob")
+        XCTAssertEqual(wrong.status, 1)
+        XCTAssertTrue(wrong.text.contains("holds “Ada”, not “Bob”"), wrong.text)
+        _ = await run("save", "e.flow")
+        let text = try String(contentsOf: folder.appendingPathComponent("e.flow"), encoding: .utf8)
+        XCTAssertTrue(text.hasSuffix("type #name Ada\nexpect #name --value Ada\n"), text)
+        let replay = await run("run", "e.flow")
+        XCTAssertEqual(replay.status, 0, replay.text)
+    }
+
+    func testPartOfASentenceIsNotTapped() async {
+        app.elements.append(UIElement(kind: .text, label: "Count the days back"))
+        _ = await run("launch", "--bundle", "com.x")
+        let miss = await run("tap", "back")
+        XCTAssertEqual(miss.status, 1, miss.text)
+        XCTAssertEqual(app.presses, [])
+        let seen = await run("expect", "days back")
+        XCTAssertEqual(seen.status, 0, "checking that text is there still matches part of it")
+    }
+
+    func testShiftedNumbersAreSaid() {
+        let a = UIElement(kind: .button, label: "A"), b = UIElement(kind: .button, label: "B")
+        let new = UIElement(kind: .button, label: "New")
+        XCTAssertEqual(UIDriver.changes(from: [a, b], to: [a, b, new]), ["+ @3 button \"New\""])
+        XCTAssertEqual(UIDriver.changes(from: [a, b], to: [new, a, b]).last,
+                       "(numbers have shifted: `look` before using @n)")
+    }
+
     func testSwipeIsNamedAfterTheFinger() async {
         _ = await run("launch", "--bundle", "com.x")
         _ = await run("swipe", "left", "Increment")
@@ -207,14 +240,14 @@ final class DriveTests: XCTestCase {
         XCTAssertEqual(saved.status, 0, saved.text)
         let file = folder.appendingPathComponent("flows/a.flow")
         let text = try String(contentsOf: file, encoding: .utf8)
-        XCTAssertEqual(text.components(separatedBy: "\n").dropFirst().joined(separator: "\n"), """
+        XCTAssertEqual(text.components(separatedBy: "\n").dropFirst(2).joined(separator: "\n"), """
         launch --bundle com.x
         tap Increment
         type #name "Ada Lovelace"
 
         """)
 
-        try (text + "# check\nexpect \"Count: 2\"\n").write(to: file, atomically: true, encoding: .utf8)
+        try (text + "# check\nexpect \"Count: 2\"\nexpect-gone Welcome\n").write(to: file, atomically: true, encoding: .utf8)
         let replay = await run("run", "flows/a.flow", "--report", "out")
         XCTAssertEqual(replay.status, 0, replay.text)
         let report = try String(contentsOf: folder.appendingPathComponent("out/report.md"), encoding: .utf8)
@@ -227,7 +260,7 @@ final class DriveTests: XCTestCase {
         try "expect Probe\ntap Nope\ntap Increment\n".write(to: file, atomically: true, encoding: .utf8)
         let output = await run("run", "b.flow")
         XCTAssertEqual(output.status, 1)
-        XCTAssertTrue(output.text.contains("\"line\" : 2"), output.text)
+        XCTAssertTrue(output.text.hasPrefix("stopped: 2 of 3 steps\nfailed at line 2: tap Nope\n"), output.text)
         XCTAssertEqual(app.presses, [])
 
         try "release\n".write(to: file, atomically: true, encoding: .utf8)

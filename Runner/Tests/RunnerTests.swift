@@ -72,8 +72,12 @@ final class RunnerTests: XCTestCase {
         case "tap":
             point(number("x"), number("y")).tap()
         case "type":
-            // Tapping the far corner leaves the cursor after the last character.
+            // Tapping near the far end leaves the cursor after the last character. Some fields
+            // only take focus where their text is, so the middle is tried next.
             point(number("x"), number("y")).tap()
+            if front?.keyboards.firstMatch.waitForExistence(timeout: 2) != true {
+                point(number("middleX"), number("y")).tap()
+            }
             let erase = String(repeating: XCUIKeyboardKey.delete.rawValue, count: Int(number("erase")))
             let text = erase + (request["text"] as? String ?? "")
             guard let app = front, app.keyboards.firstMatch.waitForExistence(timeout: 3) else {

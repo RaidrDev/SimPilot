@@ -1,0 +1,8 @@
+name: Despensa
+targets:
+  Despensa:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources: [App]
+    settings: { base: { PRODUCT_BUNDLE_IDENTIFIER: dev.raidr.despensa, GENERATE_INFOPLIST_FILE: YES, INFOPLIST_KEY_UILaunchScreen_Generation: YES, SWIFT_VERSION: "5.0" } }

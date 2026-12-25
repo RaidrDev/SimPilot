@@ -4,3 +4,6 @@
 /Sources/SimPilot/Info.plist
 xcuserdata/
 *.xcuserstate
+
+bench/*.xcodeproj/
+bench/dd/

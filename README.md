@@ -77,11 +77,12 @@ agents can drive their own simulators at once. `simpilot` builds it the first ti
 
 ### Flows
 
-`simpilot save flows/signup.flow` writes down the steps since the last launch. Add what should
-be true, and replay it without an agent:
+An agent checks things as it goes with `expect` (`expect "Sound" --value 1` for a switch that is
+on), and `simpilot save flows/signup.flow` writes down the steps since the last launch, checks
+included. It replays without an agent:
 
 ```
-launch --bundle com.example.app
+launch --bundle com.example.app --fresh
 type "#email" "a@b.com"
 tap "#continue"
 expect "Check your inbox"

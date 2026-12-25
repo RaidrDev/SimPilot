@@ -29,7 +29,7 @@ struct UIDriver: Sendable {
     func find(_ target: String, on device: SimDevice, seen: [UIElement]) async throws -> (UIScreen, Int) {
         let screen = try await ui.screen(of: device)
         do {
-            return (screen, try Self.resolve(target, in: screen.elements, seen: seen))
+            return (screen, try Self.resolve(target, in: screen.elements, seen: seen, acting: true))
         } catch let error as UIError {
             throw ScreenError(message: error.message, elements: screen.elements)
         }
@@ -37,7 +37,11 @@ struct UIDriver: Sendable {
 
     /// Finds `@3`, `#identifier`, an exact label, then a label containing the text.
     /// `seen` is the screen the caller last read: `@3` means its third element, wherever it is now.
-    static func resolve(_ target: String, in elements: [UIElement], seen: [UIElement]) throws -> Int {
+    /// With `acting`, part of a label only names a control: a sentence that happens to hold the
+    /// word is not what the caller meant to touch.
+    static func resolve(
+        _ target: String, in elements: [UIElement], seen: [UIElement], acting: Bool = false
+    ) throws -> Int {
         if target.hasPrefix("@"), let number = Int(target.dropFirst()) {
             guard seen.indices.contains(number - 1) else {
                 throw UIError(message: "There is no \(target). Run `simpilot look`.")
@@ -63,7 +67,10 @@ struct UIDriver: Sendable {
                 // An empty field shows its placeholder as its value.
                 { $0.kind == .field && $0.value == target },
                 { $0.label.caseInsensitiveCompare(target) == .orderedSame },
-                { $0.label.localizedCaseInsensitiveContains(target) },
+                {
+                    $0.label.localizedCaseInsensitiveContains(target)
+                        && !(acting && [.text, .heading, .image, .other].contains($0.kind))
+                },
             ]
         }
         for matches in matchers {
@@ -96,15 +103,17 @@ struct UIDriver: Sendable {
         return previous
     }
 
-    /// The first screen where `target` is there, or gone.
-    func wait(for target: String, gone: Bool, on device: SimDevice, seconds: Double) async throws -> [UIElement] {
+    /// The first screen where `target` is there (holding `value`, when given), or gone.
+    func wait(
+        for target: String, gone: Bool, value: String? = nil, on device: SimDevice, seconds: Double
+    ) async throws -> [UIElement] {
         func has(_ elements: [UIElement]) -> Bool {
             do {
-                _ = try Self.resolve(target, in: elements, seen: elements)
-                return true
+                let index = try Self.resolve(target, in: elements, seen: elements)
+                return value == nil || elements[index].value == value
             } catch {
                 // Several matches still means it is there.
-                return (error as? UIError)?.message.contains("matches several") == true
+                return value == nil && (error as? UIError)?.message.contains("matches several") == true
             }
         }
         let attempts = max(1, Int(seconds / 0.25))
@@ -117,9 +126,16 @@ struct UIDriver: Sendable {
             if ContinuousClock.now >= deadline { break }
             if attempt < attempts { try await pause(Self.step) }
         }
-        throw ScreenError(message: gone
+        var message = gone
             ? "“\(target)” is still there after \(seconds.formatted()) s."
-            : "“\(target)” did not appear in \(seconds.formatted()) s.", elements: elements)
+            : "“\(target)” did not appear in \(seconds.formatted()) s."
+        if let value, let index = try? Self.resolve(target, in: elements, seen: elements) {
+            message = "“\(target)” holds “\(elements[index].value)”, not “\(value)”."
+        }
+        if !gone, elements.contains(where: { $0.label == UIElement.keyboardShown }) {
+            message += " The keyboard covers part of the screen: `simpilot submit` closes it."
+        }
+        throw ScreenError(message: message, elements: elements)
     }
 
     /// Only the differences, unless so much changed that the new screen is shorter to read.
@@ -137,6 +153,13 @@ struct UIDriver: Sendable {
         if added.count + remaining.count > max(12, new.count) {
             return ["(new screen)"] + rows(new)
         }
+        // Whatever stayed may now have another number.
+        let before = old.map(\.description), after = new.map(\.description)
+        let moved = before.indices.contains { index in
+            let row = before[index]
+            return before.filter { $0 == row }.count == 1 && after.firstIndex(of: row).map { $0 != index } == true
+        }
         return remaining.map { "- \($0)" } + added
+            + (moved ? ["(numbers have shifted: `look` before using @n)"] : [])
     }
 }

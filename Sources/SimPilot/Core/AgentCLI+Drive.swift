@@ -2,7 +2,7 @@ import Foundation
 
 /// Seeing and driving the screen, and the flows made out of it.
 extension AgentCLI {
-    static let screenCommands: Set<String> = ["look", "tap", "type", "submit", "scroll", "swipe", "wait", "logs"]
+    static let screenCommands: Set<String> = ["look", "tap", "type", "submit", "scroll", "swipe", "wait", "expect", "logs"]
 
     private var sessions: SessionStore { SessionStore(registry: claims.registry) }
     private var service: SimulatorService { claims.service }
@@ -46,6 +46,15 @@ extension AgentCLI {
             session.seen = elements
             // Otherwise the home screen would be read as if it were the app.
             try await checkAlive(session, on: device)
+        case "expect":
+            let target = try arguments.required(1, "what should be there")
+            let gone = arguments.flag("gone")
+            let value = arguments["value"]
+            let elements = try await driver.wait(for: target, gone: gone, value: value, on: device, seconds: 5)
+            try await checkAlive(session, on: device)
+            output = ["ok"]
+            session.seen = elements
+            step = ["expect", target] + (gone ? ["--gone"] : []) + (value.map { ["--value", $0] } ?? [])
         case "wait":
             let target = try arguments.required(1, "what to wait for")
             guard let seconds = Double(arguments["timeout"] ?? "10"), (0...120).contains(seconds) else {
@@ -244,7 +253,8 @@ extension AgentCLI {
         let file = url(try arguments.required(1, "the flow file to write"))
         let steps = sessions.load(device.udid).steps
         guard !steps.isEmpty else { throw UIError(message: "Nothing to save: `launch` an app and drive it first.") }
-        let text = "# SimPilot flow. Replay with: simpilot run \(file.lastPathComponent)\n"
+        let text = "# SimPilot flow. On your own simulator: simpilot claim, simpilot install <App.app>,\n"
+            + "# then simpilot run \(file.lastPathComponent). `expect` lines are what it checks.\n"
             + steps.map(FlowFile.line).joined(separator: "\n") + "\n"
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try text.write(to: file, atomically: true, encoding: .utf8)
@@ -258,7 +268,7 @@ extension AgentCLI {
     }
 
     /// Runs each line as a command, stopping at the first that fails.
-    func runFlow(_ arguments: CLIArguments, on device: SimDevice) async throws -> (result: [String: Any], passed: Bool) {
+    func runFlow(_ arguments: CLIArguments, on device: SimDevice) async throws -> FlowOutcome {
         let file = url(try arguments.required(1, "a flow file"))
         let steps = try FlowFile.steps(String(contentsOf: file, encoding: .utf8))
         guard !steps.isEmpty else { throw UsageError(message: "\(file.lastPathComponent) has no steps.") }
@@ -267,12 +277,11 @@ extension AgentCLI {
         if let report { try FileManager.default.createDirectory(at: report, withIntermediateDirectories: true) }
 
         var rows: [String] = []
-        var failure: [String: Any]?
+        var failure: String?
         for (position, step) in steps.enumerated() {
             var words = step.words
             switch words.first {
-            case "expect": words = ["wait"] + words.dropFirst() + ["--timeout", "5"]
-            case "expect-gone": words = ["wait"] + words.dropFirst() + ["--gone", "--timeout", "5"]
+            case "expect-gone": words = ["expect"] + words.dropFirst() + ["--gone"]
             case "launch", "relaunch":
                 if let language {
                     if let at = words.firstIndex(of: "--lang"), words.indices.contains(at + 1) {
@@ -296,22 +305,23 @@ extension AgentCLI {
             }
             if output.status != 0 {
                 row += "\n\n```\n\(output.message)\n```"
-                failure = ["line": step.number, "step": FlowFile.line(step.words), "error": output.message]
+                failure = "failed at line \(step.number): \(FlowFile.line(step.words))\n\(output.message)"
+
                 rows.append(row)
                 break
             }
             rows.append(row)
         }
-        var result: [String: Any] = ["passed": failure == nil, "steps": steps.count, "ran": rows.count]
-        result["failed"] = failure
+        var lines = ["\(failure == nil ? "passed" : "stopped"): \(rows.count) of \(steps.count) steps"]
+        if let failure { lines.append(failure) }
         if let report {
             let title = "# \(file.lastPathComponent): \(failure == nil ? "passed" : "failed")"
             let header = "\(title)\n\n\(device.name), \(device.runtimeName)" + (language.map { ", \($0)" } ?? "")
             let markdown = report.appendingPathComponent("report.md")
             try (header + "\n\n" + rows.joined(separator: "\n") + "\n")
                 .write(to: markdown, atomically: true, encoding: .utf8)
-            result["report"] = markdown.path
+            lines.append("report: \(markdown.path)")
         }
-        return (result, failure == nil)
+        return FlowOutcome(text: lines.joined(separator: "\n"), passed: failure == nil)
     }
 }

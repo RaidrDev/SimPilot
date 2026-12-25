@@ -133,7 +133,9 @@ struct RunnerScreen: UIScreen {
         let place = try place(index)
         _ = try RunnerConnection.send([
             "command": "type", "text": text, "erase": place.erase,
-            "x": place.x + max(0, place.width / 2 - 8), "y": place.y + max(0, place.height / 2 - 8),
+            "x": place.x + max(0, place.width / 2 - 8), "middleX": place.x,
+            // A tall text view ends at the bottom; a one-line field is only sure in its middle.
+            "y": place.y + (place.height > 60 ? place.height / 2 - 8 : 0),
         ], to: port)
     }
 
