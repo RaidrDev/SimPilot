@@ -141,13 +141,20 @@ extension AgentCLI {
             return XcodeContainer(file: URL(fileURLWithPath: given, relativeTo: directory).absoluteURL)
         }
         if let found = try XcodeContainer.find(in: directory) { return found }
-        // Projects described by XcodeGen are often not committed.
-        if FileManager.default.fileExists(atPath: directory.appendingPathComponent("project.yml").path) {
+        // Projects described by XcodeGen are often not committed. Theirs is generated out of the
+        // way, so the repository stays as it was found.
+        let spec = directory.appendingPathComponent("project.yml")
+        if FileManager.default.fileExists(atPath: spec.path) {
+            let name = directory.standardizedFileURL.path.replacingOccurrences(of: "/", with: "-")
+            let generated = URL.cachesDirectory.appendingPathComponent("SimPilot/projects/\(name)")
+            try FileManager.default.createDirectory(at: generated, withIntermediateDirectories: true)
             let log = logs.appendingPathComponent("xcodegen.log")
-            guard try await tools.run(["xcodegen", "generate"], in: directory, log: log) == 0 else {
+            let command = ["xcodegen", "generate", "--quiet", "--spec", spec.path,
+                           "--project", generated.path, "--project-root", directory.path]
+            guard try await tools.run(command, in: directory, log: log) == 0 else {
                 throw UIError(message: "`xcodegen generate` failed. See \(log.path)")
             }
-            if let found = try XcodeContainer.find(in: directory) { return found }
+            if let found = try XcodeContainer.find(in: generated) { return found }
         }
         throw UsageError(message: "No Xcode project here. Run `up` in the project's folder, or pass --project.")
     }

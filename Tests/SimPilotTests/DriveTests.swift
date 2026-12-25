@@ -186,6 +186,18 @@ final class DriveTests: XCTestCase {
         XCTAssertEqual(app.presses.count, 3)
     }
 
+    func testExpectChecksWhatMustNotBePossible() async throws {
+        app.elements[2].enabled = false
+        _ = await run("launch", "--bundle", "com.x")
+        let disabled = await run("expect", "Increment", "--disabled")
+        XCTAssertEqual(disabled.status, 0, disabled.text)
+        let enabled = await run("expect", "Increment", "--enabled")
+        XCTAssertTrue(enabled.text.contains("is disabled, not enabled"), enabled.text)
+        _ = await run("save", "f.flow")
+        let text = try String(contentsOf: folder.appendingPathComponent("f.flow"), encoding: .utf8)
+        XCTAssertTrue(text.hasSuffix("expect Increment --disabled\n"), text)
+    }
+
     func testShiftedNumbersAreSaid() {
         let a = UIElement(kind: .button, label: "A"), b = UIElement(kind: .button, label: "B")
         let new = UIElement(kind: .button, label: "New")

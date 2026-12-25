@@ -51,11 +51,15 @@ extension AgentCLI {
             let target = try arguments.required(1, "what should be there")
             let gone = arguments.flag("gone")
             let value = arguments["value"]
-            let elements = try await driver.wait(for: target, gone: gone, value: value, on: device, seconds: 5)
+            let state = arguments.flag("disabled") ? "--disabled" : arguments.flag("enabled") ? "--enabled" : nil
+            let elements = try await driver.wait(
+                for: target, gone: gone, value: value, enabled: state.map { $0 == "--enabled" }, on: device,
+                seconds: 5)
             try await checkAlive(session, on: device)
             output = ["ok"]
             session.seen = elements
             step = ["expect", target] + (gone ? ["--gone"] : []) + (value.map { ["--value", $0] } ?? [])
+                + (state.map { [$0] } ?? [])
         case "wait":
             let target = try arguments.required(1, "what to wait for")
             guard let seconds = Double(arguments["timeout"] ?? "10"), (0...120).contains(seconds) else {

@@ -105,15 +105,18 @@ struct UIDriver: Sendable {
 
     /// The first screen where `target` is there (holding `value`, when given), or gone.
     func wait(
-        for target: String, gone: Bool, value: String? = nil, on device: SimDevice, seconds: Double
+        for target: String, gone: Bool, value: String? = nil, enabled: Bool? = nil, on device: SimDevice,
+        seconds: Double
     ) async throws -> [UIElement] {
         func has(_ elements: [UIElement]) -> Bool {
             do {
                 let index = try Self.resolve(target, in: elements, seen: elements)
-                return value == nil || elements[index].value == value
+                return (value == nil || elements[index].value == value)
+                    && (enabled == nil || elements[index].enabled == enabled)
             } catch {
                 // Several matches still means it is there.
-                return value == nil && (error as? UIError)?.message.contains("matches several") == true
+                return value == nil && enabled == nil
+                    && (error as? UIError)?.message.contains("matches several") == true
             }
         }
         let attempts = max(1, Int(seconds / 0.25))
@@ -129,10 +132,16 @@ struct UIDriver: Sendable {
         var message = gone
             ? "“\(target)” is still there after \(seconds.formatted()) s."
             : "“\(target)” did not appear in \(seconds.formatted()) s."
-        if let value, let index = try? Self.resolve(target, in: elements, seen: elements) {
-            message = "“\(target)” holds “\(elements[index].value)”, not “\(value)”."
-        }
-        if !gone, elements.contains(where: { $0.label == UIElement.keyboardShown }) {
+        let found = try? Self.resolve(target, in: elements, seen: elements)
+        if !gone, let found {
+            let element = elements[found]
+            if let value, element.value != value {
+                message = "“\(target)” holds “\(element.value)”, not “\(value)”."
+            } else if let enabled, element.enabled != enabled {
+                message = "“\(target)” is \(element.enabled ? "enabled" : "disabled"), "
+                    + "not \(enabled ? "enabled" : "disabled")."
+            }
+        } else if !gone, elements.contains(where: { $0.label == UIElement.keyboardShown }) {
             message += " The keyboard covers part of the screen: `simpilot submit` closes it."
         }
         throw ScreenError(message: message, elements: elements)

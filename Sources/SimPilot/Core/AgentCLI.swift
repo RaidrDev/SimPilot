@@ -1,6 +1,6 @@
 import Foundation
 
-/// The `simpilot` command. Every answer is one JSON value, so an agent can read it.
+/// The `simpilot` command. Answers are JSON or, for the screen and errors, plain lines.
 struct AgentCLI: Sendable {
     let claims: ClaimService
     let owner: String
@@ -12,14 +12,12 @@ struct AgentCLI: Sendable {
     private var service: SimulatorService { claims.service }
 
     struct Output: Equatable {
-        /// What gets printed: JSON, or plain lines for the screen commands.
+        /// What gets printed: JSON, or plain lines for the screen commands and for errors.
         let text: String
         let status: Int32
 
         var message: String {
-            let error = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any]
-            if let message = error?["error"] as? String { return message }
-            return text.hasPrefix("error: ") ? String(text.dropFirst(7)) : text
+            text.hasPrefix("error: ") ? String(text.dropFirst(7)) : text
         }
     }
 
@@ -53,7 +51,7 @@ struct AgentCLI: Sendable {
        If the app crashes, the command fails and prints the fatal error.
        `simpilot logs` shows what the app itself logged.
     4. Keep what you verified as a test: check it as you go with `simpilot expect "Welcome"` or \
-    `expect "Sound" --value 1`, then `simpilot save flows/signup.flow`. Expect what should be \
+    `expect "Sound" --value 1` or `expect Save --disabled`, then `simpilot save flows/signup.flow`. Expect what should be \
     true, not what a bug shows. `simpilot run flows/signup.flow --report build/report` replays it; \
     start it with `launch --bundle <id> --fresh` so it runs from a clean install.
     5. Also: `open-url`, `push`, `privacy grant|revoke|reset`, `ui --appearance dark --text-size max`, \
@@ -110,8 +108,10 @@ struct AgentCLI: Sendable {
       do "<command>" "<command>" …           Several steps at once; prints what changed overall:
                                              do 'type Email a@b.com' 'tap Continue'
       wait <target> [--gone] [--timeout <seconds>]
-      expect <target> [--value <v>] [--gone] Checks it (for up to 5 s) and records the check:
-                                             `expect "Sound" --value 1` for a switch that is on
+      expect <target> [--value <v>] [--gone] [--enabled|--disabled]
+                                             Checks it (for up to 5 s) and records the check:
+                                             `expect "Sound" --value 1` for a switch that is on,
+                                             `expect Save --disabled` for what must not be possible
 
     Targets match, in this order: exact label, identifier, a field's content, label ignoring
     case, part of a label. Controls win over text. Several matches are an error: use @n.
@@ -151,14 +151,14 @@ struct AgentCLI: Sendable {
                 return Output(text: Self.encode(result), status: 0)
             }
         } catch let error as UsageError {
-            return Output(text: Self.encode(["error": error.message]), status: 64)
+            return Output(text: "error: " + error.message, status: 64)
         } catch let error as PlainError {
             return Output(text: "error: " + error.message, status: 1)
         } catch let error as ScreenError {
             // Plain lines, like the answers it stands in for.
             return Output(text: "error: " + error.localizedDescription, status: 1)
         } catch {
-            return Output(text: Self.encode(["error": error.localizedDescription]), status: 1)
+            return Output(text: "error: " + error.localizedDescription, status: 1)
         }
     }
 
@@ -475,7 +475,7 @@ struct AgentCLI: Sendable {
 
 /// Positional words, `--name value` options and `--name` flags.
 struct CLIArguments {
-    private static let flags: Set<String> = ["force", "no-boot", "gone", "submit", "fresh", "if-present", "skill"]
+    private static let flags: Set<String> = ["force", "no-boot", "gone", "submit", "fresh", "if-present", "skill", "enabled", "disabled"]
     private static let options: Set<String> = [
         "device", "type", "purpose", "bundle", "lang", "appearance", "text-size",
         "out", "languages", "appearances", "sizes", "wait", "match", "in", "timeout", "report", "last", "value", "scheme", "project", "workspace",
