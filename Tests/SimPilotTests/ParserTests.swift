@@ -1,4 +1,5 @@
 import XCTest
+@testable import simpilot
 
 final class ParserTests: XCTestCase {
     func testDevicesAreSortedWithNewestRuntimeFirst() throws {

@@ -1,4 +1,5 @@
 import XCTest
+@testable import simpilot
 
 final class UserDefaultsTests: XCTestCase {
     private let values: [String: Any] = [

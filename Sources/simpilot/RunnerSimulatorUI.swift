@@ -212,7 +212,7 @@ enum RunnerConnection {
 struct RunnerStore: Sendable {
     static let bundlePrefix = "dev.raidr.simpilot.runner"
 
-    /// The runner's project, as SimPilot.app carries it.
+    /// The runner's project, as installed with the command.
     let sources: URL?
     /// Where it is built, and what is running.
     let directory: URL
@@ -270,7 +270,7 @@ struct RunnerStore: Sendable {
     /// The `.xctestrun` of the runner built from these sources by this Xcode.
     private func build() throws -> URL {
         guard let sources, FileManager.default.fileExists(atPath: sources.path) else {
-            throw UIError(message: "The runner's sources are missing: run `simpilot` from inside SimPilot.app.")
+            throw UIError(message: "The runner's sources are missing: reinstall with install.sh.")
         }
         let lock = try FileLock(directory.appendingPathComponent("build.lock"))
         defer { lock.unlock() }

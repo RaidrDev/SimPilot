@@ -1,4 +1,5 @@
 import XCTest
+@testable import simpilot
 
 /// `xcodebuild` with scripted answers.
 private final class FakeTools: ToolRunning, @unchecked Sendable {

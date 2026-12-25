@@ -1,4 +1,5 @@
 import XCTest
+@testable import simpilot
 
 /// A fake Mac with simulators that can be created, booted and deleted.
 private final class FakeMac: @unchecked Sendable {
@@ -190,49 +191,5 @@ final class AgentTests: XCTestCase {
             XCTAssertEqual(status, 64, bad.joined(separator: " "))
         }
         XCTAssertEqual(fake.commands.count, before, "a mistyped command runs nothing")
-    }
-}
-
-@MainActor
-final class ClaimsInTheAppTests: XCTestCase {
-    func testReleasingATemporarySimulatorAsksFirst() async throws {
-        let folder = try temporaryDirectory(for: self)
-        let registry = ClaimRegistry(file: folder.appendingPathComponent("claims.json"))
-        try await registry.update {
-            $0.append(Claim(udid: "tmp", owner: "agent", temporary: true, lastUsed: .distantPast))
-        }
-        let fake = FakeSimctl()
-        let list = Data(#"{"devices":{"\#(iosRuntime)":[{"udid":"tmp","name":"SimPilot agent","state":"Shutdown","isAvailable":true}]}}"#.utf8)
-        fake.handler = { $0.first == "list" ? list : Data() }
-        let model = AppModel(
-            simctl: fake, presetStore: PresetStore(file: folder.appendingPathComponent("p.json")),
-            platform: Platform(copyImage: { _ in }, saveImage: { _ in false }, openFolder: { _ in }, showSimulatorApp: {}),
-            registry: registry)
-
-        await model.refresh()
-        XCTAssertEqual(model.staleClaims.map(\.udid), ["tmp"])
-        model.requestCleanUp()
-        XCTAssertFalse(fake.commands.contains(["delete", "tmp"]))
-        await model.confirm()
-        XCTAssertTrue(fake.commands.contains(["delete", "tmp"]))
-        XCTAssertEqual(model.claims, [])
-    }
-
-    func testInstallingTheCommandLeavesForeignFilesAlone() throws {
-        let folder = try temporaryDirectory(for: self)
-        let tool = folder.appendingPathComponent("app/simpilot")
-        try FileManager.default.createDirectory(at: tool.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Data().write(to: tool)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tool.path)
-        let link = folder.appendingPathComponent("bin/simpilot")
-
-        try CommandLineTool.install(tool, at: link)
-        try CommandLineTool.install(tool, at: link)
-        XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: link.path), tool.path)
-
-        try FileManager.default.removeItem(at: link)
-        try Data("mine".utf8).write(to: link)
-        XCTAssertThrowsError(try CommandLineTool.install(tool, at: link))
-        XCTAssertEqual(try String(contentsOf: link, encoding: .utf8), "mine")
     }
 }

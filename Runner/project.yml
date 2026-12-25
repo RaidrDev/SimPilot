@@ -1,5 +1,6 @@
 # The agent's eyes and hands: a UI test that runs inside the simulator and answers on a local
-# port. `simpilot` builds it on first use; SimPilot.app carries these sources.
+# port. `simpilot` builds it on first use. SimPilotRunner.xcodeproj is generated from this file and
+# committed, so installing needs only Xcode: run `xcodegen generate` here after changing it.
 name: SimPilotRunner
 options:
   bundleIdPrefix: dev.raidr.simpilot.runner

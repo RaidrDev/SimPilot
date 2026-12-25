@@ -9,13 +9,14 @@ var cli = AgentCLI(
     owner: Owner.resolve(environment: environment, directory: directory),
     directory: directory)
 
-// SimPilot.app carries the runner's sources beside this command, which may be run through a link.
+// `install.sh` puts the runner's sources beside the command; in a checkout they are in `Runner`.
 let executable = (Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0])).resolvingSymlinksInPath()
+let prefix = executable.deletingLastPathComponent().deletingLastPathComponent()
 let sources = environment["SIMPILOT_RUNNER_SOURCES"].map { URL(fileURLWithPath: $0) }
-    // Inside the app, or installed by `install.sh`.
-    ?? ["Resources/Runner", "share/simpilot/runner"]
-        .map { executable.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent($0) }
-        .first { FileManager.default.fileExists(atPath: $0.path) }
+    ?? [prefix.appendingPathComponent("share/simpilot/runner"),
+        // .build/<platform>/<configuration>/simpilot
+        prefix.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Runner")]
+        .first { FileManager.default.fileExists(atPath: $0.appendingPathComponent("SimPilotRunner.xcodeproj").path) }
 let support = URL.applicationSupportDirectory.appendingPathComponent("SimPilot/runner")
 let registry = cli.claims.registry
 cli.ui = RunnerSimulatorUI(

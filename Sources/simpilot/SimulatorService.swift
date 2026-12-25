@@ -165,11 +165,6 @@ struct SimulatorService: Sendable {
         return URL(fileURLWithPath: path, isDirectory: true)
     }
 
-    /// Resets the keychain of the whole simulator: simctl has no per-app reset.
-    func resetKeychain(on udid: String) async throws {
-        try await simctl.run(["keychain", udid, "reset"])
-    }
-
     func uninstall(_ bundleIdentifier: String, on udid: String) async throws {
         try await simctl.run(["uninstall", udid, bundleIdentifier])
     }
@@ -195,15 +190,11 @@ struct SimulatorService: Sendable {
 
     // MARK: Cleanup
 
-    func deleteUnavailable() async throws {
-        try await simctl.run(["delete", "unavailable"])
-    }
-
-    /// Re-reads the device list first, so a simulator booted since the panel was drawn survives.
+    /// Re-reads the device list first, so a simulator booted in the meantime survives.
     func delete(_ udid: String) async throws {
         guard let device = try await devices().first(where: { $0.udid == udid }),
-              DiskCleanup.canDelete(device)
-        else { throw DiskCleanup.NotShutdownError() }
+              device.isShutdown
+        else { throw UIError(message: "Only a shut down simulator can be deleted.") }
         try await simctl.run(["delete", udid])
     }
 

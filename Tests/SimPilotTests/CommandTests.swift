@@ -1,4 +1,5 @@
 import XCTest
+@testable import simpilot
 
 final class CommandTests: XCTestCase {
     private let fake = FakeSimctl()
@@ -51,26 +52,22 @@ final class CommandTests: XCTestCase {
         fake.handler = { $0.first == "get_app_container" ? Data("/tmp/data\n".utf8) : Data() }
         let container = try await service.dataContainer(of: "com.x", on: "U")
         XCTAssertEqual(container.path, "/tmp/data")
-        try await service.resetKeychain(on: "U")
         try await service.uninstall("com.x", on: "U")
         try await service.open(XCTUnwrap(URL(string: "app://a?b=1&c=2")), on: "U")
         try await service.push(Data("{}".utf8), to: "com.x", on: "U")
         try await service.screenshot(of: "U", to: URL(fileURLWithPath: "/tmp/a b.png"))
         try await service.boot("U")
         try await service.shutdown("U")
-        try await service.deleteUnavailable()
         XCTAssertEqual(fake.commands, [
             ["get_app_container", "U", "com.x", "data"],
-            ["keychain", "U", "reset"],
             ["uninstall", "U", "com.x"],
             ["openurl", "U", "app://a?b=1&c=2"],
             ["push", "U", "com.x", "-"],
             ["io", "U", "screenshot", "--type=png", "/tmp/a b.png"],
             ["bootstatus", "U", "-b"],
             ["shutdown", "U"],
-            ["delete", "unavailable"],
         ])
-        XCTAssertEqual(fake.calls[4].input, Data("{}".utf8))
+        XCTAssertEqual(fake.calls[3].input, Data("{}".utf8))
     }
 }
 

@@ -1,4 +1,5 @@
 import XCTest
+@testable import simpilot
 
 /// A scripted app: tapping and typing change what the next read returns.
 private final class FakeApp: SimulatorUI, @unchecked Sendable {

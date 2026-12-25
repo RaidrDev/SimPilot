@@ -19,8 +19,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - run: brew install xcodegen
-      - run: xcodegen generate
-      - run: >
-          xcodebuild test -project SimPilot.xcodeproj -scheme SimPilot
-          -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO
+      - run: swift test
+      - name: Build the runner
+        run: >
+          xcodebuild build-for-testing -project Runner/SimPilotRunner.xcodeproj -scheme Runner
+          -destination 'generic/platform=iOS Simulator' -derivedDataPath build/runner -quiet

@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+@testable import simpilot
 
 /// Records every command and answers from a script. Nothing here launches a process.
 final class FakeSimctl: SimctlExecuting, @unchecked Sendable {

@@ -1,9 +1,7 @@
 .DS_Store
+/.build/
 /build/
-/SimPilot.xcodeproj/
-/Sources/SimPilot/Info.plist
 xcuserdata/
 *.xcuserstate
-
 bench/*.xcodeproj/
 bench/dd/

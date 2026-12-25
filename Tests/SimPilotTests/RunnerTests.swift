@@ -1,4 +1,5 @@
 import XCTest
+@testable import simpilot
 
 final class RunnerScreenTests: XCTestCase {
     private func screen(_ json: String) throws -> RunnerScreen {
