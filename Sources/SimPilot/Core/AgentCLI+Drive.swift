@@ -38,14 +38,15 @@ extension AgentCLI {
 
         switch command {
         case "look":
-            let elements = try await driver.settled(device)
+            let screen = try await driver.settled(device)
+            let elements = screen.elements
             let match = arguments["match"]
             output = UIDriver.rows(elements).filter { row in
                 match.map { row.localizedCaseInsensitiveContains($0) } ?? true
             }
             session.seen = elements
             // Otherwise the home screen would be read as if it were the app.
-            try await checkAlive(session, on: device)
+            try await checkAlive(session, on: device, inFront: screen.app)
         case "expect":
             let target = try arguments.required(1, "what should be there")
             let gone = arguments.flag("gone")
@@ -128,11 +129,11 @@ extension AgentCLI {
                 try before.scroll(direction, at: index)
                 step = ["scroll", name] + (index.map { ["--in", Self.selector($0, in: before.elements)] } ?? [])
             }
-            try await pause(.milliseconds(300))
+            try await pause(.milliseconds(100))
             let after = try await driver.settled(device)
-            try await checkAlive(session, on: device)
-            output = UIDriver.changes(from: before.elements, to: after)
-            session.seen = after
+            try await checkAlive(session, on: device, inFront: after.app)
+            output = UIDriver.changes(from: before.elements, to: after.elements)
+            session.seen = after.elements
         }
         if let step { session.steps.append(step) }
         try sessions.save(session, for: device.udid)
@@ -165,7 +166,8 @@ extension AgentCLI {
         let screen: String
         do {
             try await pause(.milliseconds(800))
-            session.seen = try await driver.settled(device)
+            let first = try await driver.settled(device)
+            session.seen = first.elements
             screen = UIDriver.rows(session.seen).joined(separator: "\n")
         } catch let error as UIError {
             // The app did start; only reading it failed.
@@ -199,8 +201,9 @@ extension AgentCLI {
     }
 
     /// Fails with the reason when the app being driven is no longer running.
-    private func checkAlive(_ session: Session, on device: SimDevice) async throws {
-        guard let app = session.app else { return }
+    private func checkAlive(_ session: Session, on device: SimDevice, inFront: String = "") async throws {
+        // Seen on screen is alive enough: asking launchd costs far more.
+        guard let app = session.app, app != inFront else { return }
         let list = try await service.simctl.run(["spawn", device.udid, "launchctl", "list"])
         let running = String(decoding: list, as: UTF8.self).split(separator: "\n").contains {
             // A dead job can linger with `-` where the process number goes.
@@ -249,6 +252,52 @@ extension AgentCLI {
 
     // MARK: Flows
 
+    /// Several commands in one call, answering with what changed from the first to the last.
+    func runSteps(_ arguments: CLIArguments, on device: SimDevice) async throws -> FlowOutcome {
+        var lines: [String] = []
+        var index = 1
+        while let line = arguments.word(index) {
+            lines.append(line)
+            index += 1
+        }
+        let steps = try FlowFile.steps(lines.joined(separator: "\n"))
+        guard !steps.isEmpty else { throw UsageError(message: "Give the steps: do 'tap Add' 'tap Save'.") }
+        let before = sessions.load(device.udid).seen
+        for (position, step) in steps.enumerated() {
+            let output = try await runStep(step, arguments, on: device)
+            guard output.status == 0 else {
+                return FlowOutcome(text: "stopped at step \(position + 1) of \(steps.count): "
+                    + "\(FlowFile.line(step.words))\n\(output.message)", passed: false)
+            }
+        }
+        let after = sessions.load(device.udid).seen
+        return FlowOutcome(
+            text: (["done: \(steps.count) steps"] + UIDriver.changes(from: before, to: after)).joined(separator: "\n"),
+            passed: true)
+    }
+
+    private func runStep(
+        _ step: (number: Int, words: [String]), _ arguments: CLIArguments, on device: SimDevice, language: String? = nil
+    ) async throws -> Output {
+        var words = step.words
+        switch words.first {
+        case "expect-gone": words = ["expect"] + words.dropFirst() + ["--gone"]
+        case "launch", "relaunch":
+            if let language {
+                if let at = words.firstIndex(of: "--lang"), words.indices.contains(at + 1) {
+                    words[at + 1] = language
+                } else {
+                    words += ["--lang", language]
+                }
+                words[0] = "relaunch"
+            }
+        case "claim", "release", "gc", "run", "save", "shots", "uninstall", "up", "do":
+            throw UsageError(message: "“\(words[0])” can't be one of several steps (line \(step.number)).")
+        default: break
+        }
+        return await run(words + ["--device", device.udid] + (arguments.flag("force") ? ["--force"] : []))
+    }
+
     func saveFlow(_ arguments: CLIArguments, on device: SimDevice) throws -> [String: Any] {
         let file = url(try arguments.required(1, "the flow file to write"))
         let steps = sessions.load(device.udid).steps
@@ -279,23 +328,7 @@ extension AgentCLI {
         var rows: [String] = []
         var failure: String?
         for (position, step) in steps.enumerated() {
-            var words = step.words
-            switch words.first {
-            case "expect-gone": words = ["expect"] + words.dropFirst() + ["--gone"]
-            case "launch", "relaunch":
-                if let language {
-                    if let at = words.firstIndex(of: "--lang"), words.indices.contains(at + 1) {
-                        words[at + 1] = language
-                    } else {
-                        words += ["--lang", language]
-                    }
-                    words[0] = "relaunch"
-                }
-            case "claim", "release", "gc", "run", "save", "shots", "uninstall":
-                throw UsageError(message: "A flow can't use “\(words[0])” (line \(step.number)).")
-            default: break
-            }
-            let output = await run(words + ["--device", device.udid] + (arguments.flag("force") ? ["--force"] : []))
+            let output = try await runStep(step, arguments, on: device, language: language)
             var row = "\(position + 1). \(output.status == 0 ? "✅" : "❌") `\(FlowFile.line(step.words))`"
             if let report {
                 let image = "step-\(position + 1).png"

@@ -1,50 +1,25 @@
 # SimPilot
 
-A side window for the iOS Simulator: QA toggles, screenshots, app sandbox tools, deep links,
-push notifications and disk cleanup. A small, open source alternative to RocketSim, built on
-`xcrun simctl`. No Xcode plugin, no Electron, no network.
-
-<img src="docs/panel.png" width="280" alt="The SimPilot side window: toolbar, simulator, app card and quick actions">
-
-## How it looks
-
-When Simulator is in front, SimPilot docks a narrow window beside it, on whichever side has
-room. The same actions are in the menu bar item, where you can also turn the side window off
-or open it on its own, for instance to boot a simulator.
-
-## What it does
-
-- **Simulator and app:** pick an iOS simulator, boot it or shut it down, and pick one of its
-  user-installed apps.
-- **Captures:** screenshot to the clipboard or PNG; a clean status bar (9:41, full battery and
-  signal) and back.
-- **Quick actions:** relaunch in another language; launch, terminate or uninstall the app; open
-  its data folder; reset the simulator's keychain.
-- **User Defaults editor:** a separate window to search and delete keys.
-- **Deep links and push:** saved per app, run with one click.
-- **Display:** light or dark, and Dynamic Type at Standard, Large or the largest accessibility size.
-- **Disk:** see what each simulator takes up and delete the unavailable or shut down ones.
-- **Permissions:** grant, revoke or reset photos, location, contacts and the rest.
-- **Who is using what:** the menu shows which worktree or agent holds each simulator, and
-  cleans up the ones left behind.
-
-Destructive actions ask first. In English and Spanish. Requires macOS 14 or later and Xcode with
-an iOS Simulator runtime.
-
-Following the Simulator window needs no permission. Telling several booted simulators apart
-does: allow SimPilot in **System Settings → Privacy & Security → Accessibility**, which it uses
-only to read Simulator's window title, position and minimized state. A build signed ad hoc (the
-default here) loses that permission every time you rebuild.
-
-## For agents: `simpilot`
-
-Several agents on one Mac end up acting on each other's simulators. `simpilot` gives each one
-its own, lets it see and drive the app, and turns what it checked into a test.
+Gives a coding agent its own iOS simulator, and lets it build the app, see it, drive it and keep
+what it verified as a test. One command line tool, `simpilot`. No MCP server, no Mac permissions,
+no network, and it keeps working while you use the Mac or with it locked.
 
 ```sh
-simpilot claim                        # a temporary iPhone for this git worktree
-simpilot install build/MyApp.app
-simpilot launch --bundle com.example.app
+brew install xcodegen
+git clone https://github.com/RaidrDev/SimPilot.git && cd SimPilot
+./install.sh                          # puts simpilot in ~/.local/bin
+simpilot guide >> ~/path/to/your/app/CLAUDE.md
+```
+
+Requires macOS 14 or later and Xcode with an iOS Simulator runtime.
+
+Several agents on one Mac end up acting on each other's simulators; each gets its own.
+
+```sh
+simpilot up                           # in your app's folder: build, install, launch, show the screen
+simpilot do 'tap "Sign in"' 'type Email a@b.com' 'tap Continue'
+simpilot expect "Welcome"
+simpilot save flows/signin.flow
 simpilot shots --bundle com.example.app --out shots --languages en-US,es-ES --sizes standard,max
 simpilot release                      # deletes the temporary iPhone
 ```
@@ -57,17 +32,18 @@ or coordinates:
 ```
 $ simpilot launch --bundle com.example.app
 @1 text "Welcome"
-@2 field ="Email" #email
+@2 field "Email" #email
 @3 button "Continue" #continue (disabled)
 
 $ simpilot type "#email" "a@b.com"
-- field ="Email" #email
+- field "Email" #email
 - button "Continue" #continue (disabled)
-+ @2 field ="a@b.com" #email
++ @2 field "Email" #email ="a@b.com"
 + @3 button "Continue" #continue
 ```
 
-After an action only the differences are printed. There is also `type --submit`, `scroll`,
+After an action only the differences are printed, and `do` runs several steps in one call. `up`
+prints only the errors of a failed build. `look` takes about half a second, an action one to four. There is also `type --submit`, `scroll`,
 `swipe` and `wait`. If the app crashes, the command fails and prints the fatal error.
 
 This works through a small runner, an XCUITest that runs **inside** the simulator. It doesn't
@@ -104,9 +80,9 @@ did. Flows that target `#identifiers` work in every language; ones that target l
 
 ### Claims
 
-Install it from the menu bar item (**Install “simpilot” Command**, to `~/.local/bin`), then paste
-**Copy Instructions for Agents** (or `simpilot guide`) into your `CLAUDE.md` or `AGENTS.md`.
-`simpilot help` lists every command.
+Tell your agent with `simpilot guide >> CLAUDE.md` (or `AGENTS.md`), or as a skill it picks up by
+itself: `simpilot guide --skill > .claude/skills/simpilot/SKILL.md`. `simpilot help` lists every
+command. The menu bar app can install the command too.
 
 - The owner of a claim is the git worktree the command runs in, or `SIMPILOT_OWNER`.
 - A claim is abandoned once its worktree is gone or it has been idle for four hours;
@@ -114,6 +90,50 @@ Install it from the menu bar item (**Install “simpilot” Command**, to `~/.lo
 - SimPilot only ever deletes simulators it created (named `SimPilot …`).
 - Claims are advisory. They stop other `simpilot` commands, not a script calling `simctl` itself.
 - Camera can't be granted: `simctl` has no such permission.
+
+## The menu bar app (optional)
+
+A side window for the Simulator with QA toggles, screenshots, sandbox tools, deep links, push
+notifications and disk cleanup, and a menu showing which agent holds each simulator. It is for
+you; agents don't need it.
+
+<img src="docs/panel.png" width="280" alt="The SimPilot side window: toolbar, simulator, app card and quick actions">
+
+## How it looks
+
+When Simulator is in front, SimPilot docks a narrow window beside it, on whichever side has
+room. The same actions are in the menu bar item, where you can also turn the side window off
+or open it on its own, for instance to boot a simulator.
+
+## What it does
+
+- **Simulator and app:** pick an iOS simulator, boot it or shut it down, and pick one of its
+  user-installed apps.
+- **Captures:** screenshot to the clipboard or PNG; a clean status bar (9:41, full battery and
+  signal) and back.
+- **Quick actions:** relaunch in another language; launch, terminate or uninstall the app; open
+  its data folder; reset the simulator's keychain.
+- **User Defaults editor:** a separate window to search and delete keys.
+- **Deep links and push:** saved per app, run with one click.
+- **Display:** light or dark, and Dynamic Type at Standard, Large or the largest accessibility size.
+- **Disk:** see what each simulator takes up and delete the unavailable or shut down ones.
+- **Permissions:** grant, revoke or reset photos, location, contacts and the rest.
+- **Who is using what:** the menu shows which worktree or agent holds each simulator, and
+  cleans up the ones left behind.
+
+Destructive actions ask first. In English and Spanish. Requires macOS 14 or later and Xcode with
+an iOS Simulator runtime.
+
+Following the Simulator window needs no permission. Telling several booted simulators apart
+does: allow SimPilot in **System Settings → Privacy & Security → Accessibility**, which it uses
+only to read Simulator's window title, position and minimized state. A build signed ad hoc (the
+default here) loses that permission every time you rebuild.
+
+# SimPilot
+
+A side window for the iOS Simulator: QA toggles, screenshots, app sandbox tools, deep links,
+push notifications and disk cleanup. A small, open source alternative to RocketSim, built on
+`xcrun simctl`. No Xcode plugin, no Electron, no network.
 
 ## Build
 

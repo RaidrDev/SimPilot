@@ -75,12 +75,10 @@ final class RunnerTests: XCTestCase {
             // Tapping near the far end leaves the cursor after the last character. Some fields
             // only take focus where their text is, so the middle is tried next.
             point(number("x"), number("y")).tap()
-            if front?.keyboards.firstMatch.waitForExistence(timeout: 2) != true {
-                point(number("middleX"), number("y")).tap()
-            }
+            if !keyboard(within: 1) { point(number("middleX"), number("y")).tap() }
             let erase = String(repeating: XCUIKeyboardKey.delete.rawValue, count: Int(number("erase")))
             let text = erase + (request["text"] as? String ?? "")
-            guard let app = front, app.keyboards.firstMatch.waitForExistence(timeout: 3) else {
+            guard let app = front, keyboard(within: 3) else {
                 return ["error": "No keyboard came up: is that a text field?"]
             }
             app.typeText(text)
@@ -96,6 +94,17 @@ final class RunnerTests: XCTestCase {
             return ["error": "Unknown request “\(command)”."]
         }
         return [:]
+    }
+
+    /// `waitForExistence` looks only once a second; typing is too common for that.
+    private func keyboard(within seconds: Double) -> Bool {
+        guard let app = front else { return false }
+        let end = Date().addingTimeInterval(seconds)
+        repeat {
+            if app.keyboards.firstMatch.exists { return true }
+            Thread.sleep(forTimeInterval: 0.05)
+        } while Date() < end
+        return false
     }
 
     /// The system's alert when there is one, since nothing else can be touched; else the app in front.

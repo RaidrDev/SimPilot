@@ -21,7 +21,10 @@ struct RunnerSimulatorUI: SimulatorUI {
 
     func screen(of device: SimDevice) async throws -> UIScreen {
         let (port, fresh) = try await runners.start(on: device.udid)
-        let cached = await running.apps[device.udid]
+        var cached = await running.apps[device.udid]
+        // The app last launched is nearly always the one in front, so it is asked about before
+        // asking launchd for the rest. Not after a fresh start: it may have to be brought back.
+        if cached == nil, !fresh, let last = lastApp(device.udid) { cached = [last] }
         var apps = if let cached { cached } else { try await runningApps(on: device.udid) }
         // Starting the runner covers whatever was in front.
         if fresh, let last = lastApp(device.udid), apps.contains(last) {

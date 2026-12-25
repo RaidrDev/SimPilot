@@ -176,6 +176,16 @@ final class DriveTests: XCTestCase {
         XCTAssertEqual(seen.status, 0, "checking that text is there still matches part of it")
     }
 
+    func testSeveralStepsAnswerOnceWithWhatChanged() async {
+        _ = await run("launch", "--bundle", "com.x")
+        let output = await run("do", "tap Increment", "tap Increment", "expect \"Count: 2\"")
+        XCTAssertEqual(output.text, "done: 3 steps\n- text \"Count: 0\" #count\n+ @2 text \"Count: 2\" #count")
+        let stopped = await run("do", "tap Increment", "tap Nope", "tap Increment")
+        XCTAssertEqual(stopped.status, 1)
+        XCTAssertTrue(stopped.text.hasPrefix("stopped at step 2 of 3: tap Nope\n"), stopped.text)
+        XCTAssertEqual(app.presses.count, 3)
+    }
+
     func testShiftedNumbersAreSaid() {
         let a = UIElement(kind: .button, label: "A"), b = UIElement(kind: .button, label: "B")
         let new = UIElement(kind: .button, label: "New")

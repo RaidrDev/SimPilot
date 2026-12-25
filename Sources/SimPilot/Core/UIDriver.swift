@@ -91,12 +91,12 @@ struct UIDriver: Sendable {
     }
 
     /// The screen once two reads in a row agree, or after about five seconds.
-    func settled(_ device: SimDevice) async throws -> [UIElement] {
-        var previous = try await ui.screen(of: device).elements
+    func settled(_ device: SimDevice) async throws -> UIScreen {
+        var previous = try await ui.screen(of: device)
         for _ in 0..<20 {
             try await pause(Self.step)
-            let current = try await ui.screen(of: device).elements
-            let same = current == previous
+            let current = try await ui.screen(of: device)
+            let same = current.elements == previous.elements
             previous = current
             if same { break }
         }

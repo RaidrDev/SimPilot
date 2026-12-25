@@ -44,6 +44,12 @@ protocol UIScreen: Sendable {
     func submit() throws
     /// Scrolls the page that holds the element, or the screen's main scroll view.
     func scroll(_ direction: ScrollDirection, at index: Int?) throws
+    /// The bundle the screen belongs to, when known; empty otherwise.
+    var app: String { get }
+}
+
+extension UIScreen {
+    var app: String { "" }
 }
 
 /// Reads simulators' screens. Behind a protocol so tests need no Simulator.

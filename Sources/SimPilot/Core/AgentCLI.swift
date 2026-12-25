@@ -6,6 +6,7 @@ struct AgentCLI: Sendable {
     let owner: String
     let directory: URL
     var ui: SimulatorUI?
+    var tools: ToolRunning = ProcessTools()
     var pause: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
 
     private var service: SimulatorService { claims.service }
@@ -42,11 +43,13 @@ struct AgentCLI: Sendable {
 
     1. `simpilot claim` gives you your own simulator (creates and boots a temporary iPhone) and \
     prints its `udid`. Running it again returns the same one. Use that udid with xcodebuild.
-    2. `simpilot install <App.app>`, then `simpilot launch --bundle <id>`, which prints the screen.
+    2. In the app's project folder, `simpilot up` builds it, installs it, launches it and prints \
+    the screen (it claims for you). Run it again after changing code. With a built app: \
+    `simpilot install <App.app>`, then `simpilot launch --bundle <id>`.
     3. Drive it. No screenshots needed: each command prints only what changed. The first launch on \
     a simulator takes about 20 s; after that each step takes a few seconds.
        `simpilot tap "Continue"`, `tap #identifier`, `tap @4`, `type #email "a@b.com" --submit`, \
-    `scroll down`, `swipe left "Milk"`, `wait "Welcome"`, `look`. `launch --fresh` starts from a clean install.
+    `scroll down`, `swipe left "Milk"`, `do 'tap Add' 'type Name Milk' 'tap Save'`, `wait "Welcome"`, `look`. `launch --fresh` starts from a clean install.
        If the app crashes, the command fails and prints the fatal error.
        `simpilot logs` shows what the app itself logged.
     4. Keep what you verified as a test: check it as you go with `simpilot expect "Welcome"` or \
@@ -61,6 +64,16 @@ struct AgentCLI: Sendable {
     `simpilot help` lists every option.
     """
 
+    /// The guide as a skill file, so an agent finds `simpilot` when the task calls for it.
+    static let skill = """
+    ---
+    name: simpilot
+    description: Run, see and drive an iOS app in a simulator. Use whenever an iOS app has to be \
+    built and tried, a bug reproduced, a screen or flow verified, or screenshots taken.
+    ---
+
+    """ + guide
+
     static let help = """
     simpilot <command> [options]
 
@@ -69,6 +82,12 @@ struct AgentCLI: Sendable {
       claim [--device <udid|name>] [--type "iPhone 17"] [--purpose <text>] [--no-boot]
       release [--device <udid|name>]         Yours, or the named one
       gc                                     Release abandoned claims
+
+    From source to screen
+      up [--scheme <s>] [--fresh]            In a project folder: claims a simulator, builds,
+                                             installs, launches and prints the screen. A failed
+                                             build prints only its errors. --project/--workspace
+                                             when there are several
 
     App
       install <App.app>
@@ -88,6 +107,8 @@ struct AgentCLI: Sendable {
                                              Shows what lies that way
       swipe up|down|left|right <target>      Moves the finger that way: `swipe left` on a row
                                              reaches its delete action
+      do "<command>" "<command>" …           Several steps at once; prints what changed overall:
+                                             do 'type Email a@b.com' 'tap Continue'
       wait <target> [--gone] [--timeout <seconds>]
       expect <target> [--value <v>] [--gone] Checks it (for up to 5 s) and records the check:
                                              `expect "Sound" --value 1` for a switch that is on
@@ -111,7 +132,7 @@ struct AgentCLI: Sendable {
       screenshot <file.png>
       shots --bundle <id> --out <dir> [--languages a,b] [--appearances light,dark]
             [--sizes standard,large,max] [--wait <seconds>]
-      guide                                  Instructions to paste into CLAUDE.md or AGENTS.md
+      guide [--skill]                        Instructions for CLAUDE.md or AGENTS.md, or as a skill
 
       --device <udid|name> targets a simulator other than yours; --force ignores another claim.
       SIMPILOT_OWNER overrides the owner, which is otherwise the current git worktree.
@@ -122,7 +143,7 @@ struct AgentCLI: Sendable {
             let arguments = try CLIArguments(arguments)
             switch arguments.word(0) {
             case nil, "help": return Output(text: Self.help, status: 0)
-            case "guide": return Output(text: Self.guide, status: 0)
+            case "guide": return Output(text: arguments.flag("skill") ? Self.skill : Self.guide, status: 0)
             default:
                 let result = try await execute(arguments)
                 if let lines = result as? String { return Output(text: lines, status: 0) }
@@ -131,6 +152,8 @@ struct AgentCLI: Sendable {
             }
         } catch let error as UsageError {
             return Output(text: Self.encode(["error": error.message]), status: 64)
+        } catch let error as PlainError {
+            return Output(text: "error: " + error.message, status: 1)
         } catch let error as ScreenError {
             // Plain lines, like the answers it stands in for.
             return Output(text: "error: " + error.localizedDescription, status: 1)
@@ -148,18 +171,10 @@ struct AgentCLI: Sendable {
                 Self.describe(device, held.first { $0.udid == device.udid }, me: owner, now: claims.now())
             }
         case "claim":
-            var (claim, device) = try await claims.claim(
-                owner: owner, device: arguments["device"], deviceType: arguments["type"],
-                purpose: arguments["purpose"])
-            if !arguments.flag("no-boot"), !device.isBooted {
-                try await service.boot(device.udid)
-                if claim.temporary {
-                    await service.silenceKeyboardTips(on: device.udid)
-                    await service.silencePasswordPrompts(on: device.udid)
-                }
-                device = try ClaimService.find(device.udid, in: await service.devices())
-            }
+            let (claim, device) = try await claimed(arguments)
             return Self.describe(device, claim, me: owner, now: claims.now())
+        case "up":
+            return try await up(arguments)
         case "release":
             let udid = try await arguments["device"].asyncMap {
                 try await claims.device(owner: owner, query: $0, force: arguments.flag("force")).udid
@@ -179,6 +194,22 @@ struct AgentCLI: Sendable {
         }
     }
 
+    /// The caller's simulator, claimed and booted.
+    func claimed(_ arguments: CLIArguments) async throws -> (Claim, SimDevice) {
+        var (claim, device) = try await claims.claim(
+            owner: owner, device: arguments["device"], deviceType: arguments["type"],
+            purpose: arguments["purpose"])
+        if !arguments.flag("no-boot"), !device.isBooted {
+            try await service.boot(device.udid)
+            if claim.temporary {
+                await service.silenceKeyboardTips(on: device.udid)
+                await service.silencePasswordPrompts(on: device.udid)
+            }
+            device = try ClaimService.find(device.udid, in: await service.devices())
+        }
+        return (claim, device)
+    }
+
     private func forget(_ udids: [String]) {
         for udid in udids {
             ui?.stop(udid: udid)
@@ -188,10 +219,11 @@ struct AgentCLI: Sendable {
 
     private func onDevice(_ command: String, _ arguments: CLIArguments) async throws -> Any {
         // Checked before the device is looked up, so a typo never touches a claim.
-        let known = Self.screenCommands.contains(command) || command == "run" || command == "save"
+        let known = Self.screenCommands.contains(command) || ["run", "save", "do"].contains(command)
         let action = known ? nil : try parse(command, arguments)
         let device = try await claims.device(
             owner: owner, query: arguments["device"], force: arguments.flag("force"))
+        if command == "do" { return try await runSteps(arguments, on: device) }
         if command == "run" { return try await runFlow(arguments, on: device) }
         if command == "save" { return try saveFlow(arguments, on: device) }
         guard let action else { return try await screenCommand(command, arguments, on: device) }
@@ -443,10 +475,10 @@ struct AgentCLI: Sendable {
 
 /// Positional words, `--name value` options and `--name` flags.
 struct CLIArguments {
-    private static let flags: Set<String> = ["force", "no-boot", "gone", "submit", "fresh", "if-present"]
+    private static let flags: Set<String> = ["force", "no-boot", "gone", "submit", "fresh", "if-present", "skill"]
     private static let options: Set<String> = [
         "device", "type", "purpose", "bundle", "lang", "appearance", "text-size",
-        "out", "languages", "appearances", "sizes", "wait", "match", "in", "timeout", "report", "last", "value",
+        "out", "languages", "appearances", "sizes", "wait", "match", "in", "timeout", "report", "last", "value", "scheme", "project", "workspace",
     ]
     private var words: [String] = []
     private var values: [String: String] = [:]
