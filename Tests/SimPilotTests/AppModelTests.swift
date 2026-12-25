@@ -105,6 +105,19 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(model.selectedUDID, "a", "a shut down simulator picked by hand stays picked")
     }
 
+    func testFollowsTheWindowTheUserIsOn() async throws {
+        let model = try makeModel(devices: [("a", "Booted", true), ("b", "Booted", true)])
+        await model.refresh()
+        await model.follow(windowTitle: "b – iOS 26.2")
+        XCTAssertEqual(model.selectedUDID, "b")
+        await model.selectDevice("a")
+        await model.follow(windowTitle: "b – iOS 26.2")
+        XCTAssertEqual(model.selectedUDID, "a", "the same window doesn't undo a choice made by hand")
+        await model.follow(windowTitle: "a")
+        await model.follow(windowTitle: "b")
+        XCTAssertEqual(model.selectedUDID, "b")
+    }
+
     func testBadInputNeverReachesSimctl() async throws {
         let model = try makeModel(devices: [("b", "Booted", true)])
         await model.refresh()

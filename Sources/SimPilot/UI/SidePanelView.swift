@@ -13,6 +13,14 @@ struct SidePanelView: View {
         VStack(spacing: 8) {
             toolbar
             DeviceCard(model: model)
+            if let windows, !windows.canReadWindowTitles, model.iosDevices.filter(\.isBooted).count > 1 {
+                Card {
+                    Text("To follow the simulator you're using, allow SimPilot in Accessibility.")
+                        .font(.callout)
+                    Button("Allow…") { windows.requestWindowTitleAccess() }
+                        .buttonStyle(TileButtonStyle())
+                }
+            }
             Group {
                 switch tab {
                 case .capture: CaptureTab(model: model)

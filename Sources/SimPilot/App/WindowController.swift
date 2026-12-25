@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import Observation
 import SwiftUI
 
@@ -16,6 +17,9 @@ final class WindowController: NSObject, NSWindowDelegate {
             update()
         }
     }
+
+    /// Without it the side window can't tell several simulators apart.
+    private(set) var canReadWindowTitles = AXIsProcessTrusted()
 
     @ObservationIgnored private let model: AppModel
     @ObservationIgnored private var panel: SidePanel?
@@ -43,6 +47,11 @@ final class WindowController: NSObject, NSWindowDelegate {
         refresh()
     }
 
+    /// Shows the system prompt that leads to Privacy & Security → Accessibility.
+    func requestWindowTitleAccess() {
+        _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+    }
+
     func openSideWindow() {
         openedByHand = true
         refresh()
@@ -51,7 +60,7 @@ final class WindowController: NSObject, NSWindowDelegate {
     }
 
     func closeSideWindow() {
-        if SimulatorWindow.frame() != nil {
+        if SimulatorWindow.current() != nil {
             followsSimulator = false
         } else {
             openedByHand = false
@@ -99,7 +108,13 @@ final class WindowController: NSObject, NSWindowDelegate {
         if simulatorIsFront, !simulatorWasFront { refresh() }
         simulatorWasFront = simulatorIsFront
 
-        let frame = SimulatorWindow.frame()
+        let trusted = AXIsProcessTrusted()
+        if trusted != canReadWindowTitles { canReadWindowTitles = trusted }
+        let window = SimulatorWindow.current()
+        let frame = window?.frame
+        if let title = window?.title { Task { await model.follow(windowTitle: title) } }
+        // Once there is a window to follow, it decides: minimizing it takes the panel along.
+        if frame != nil, followsSimulator { openedByHand = false }
         let ours = front == Bundle.main.bundleIdentifier || panel?.isKeyWindow == true
         let follows = followsSimulator && frame != nil && (simulatorIsFront || ours)
         // A pending confirmation asked for from the menu needs somewhere to appear.
@@ -186,15 +201,60 @@ final class SidePanel: NSPanel {
 enum SimulatorWindow {
     static let bundleIdentifier = "com.apple.iphonesimulator"
 
-    /// The frontmost device window of Simulator.app, in window-server coordinates.
-    static func frame() -> CGRect? {
+    struct Info {
+        /// In window-server coordinates (origin top left).
+        let frame: CGRect
+        /// Nil without the Accessibility permission.
+        let title: String?
+    }
+
+    /// The device window the user is on, unless it is minimized or there is none.
+    static func current() -> Info? {
         guard let app = NSRunningApplication.runningApplications(
-            withBundleIdentifier: bundleIdentifier).first, !app.isHidden,
-            let windows = CGWindowListCopyWindowInfo(
-                [.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
+            withBundleIdentifier: bundleIdentifier).first, !app.isHidden
         else { return nil }
-        return windows.lazy.compactMap { window -> CGRect? in
-            guard window[kCGWindowOwnerPID as String] as? pid_t == app.processIdentifier,
+        return AXIsProcessTrusted() ? focused(of: app.processIdentifier) : frontmost(of: app.processIdentifier)
+    }
+
+    private static func focused(of pid: pid_t) -> Info? {
+        let app = AXUIElementCreateApplication(pid)
+        // A stuck Simulator must not freeze this app's main thread.
+        AXUIElementSetMessagingTimeout(app, 0.1)
+        guard let value = attribute(kAXMainWindowAttribute, of: app),
+              CFGetTypeID(value) == AXUIElementGetTypeID()
+        else { return frontmost(of: pid) }
+        let window = value as! AXUIElement
+        guard attribute(kAXMinimizedAttribute, of: window) as? Bool != true else { return nil }
+        var origin = CGPoint.zero
+        var size = CGSize.zero
+        guard let position = attribute(kAXPositionAttribute, of: window),
+              let extent = attribute(kAXSizeAttribute, of: window),
+              AXValueGetValue(position as! AXValue, .cgPoint, &origin),
+              AXValueGetValue(extent as! AXValue, .cgSize, &size)
+        else { return frontmost(of: pid) }
+        // A window on another Space is still "main"; it has to be on screen too.
+        let frame = CGRect(origin: origin, size: size)
+        guard onScreen(of: pid).contains(where: { abs($0.minX - frame.minX) < 2 && abs($0.minY - frame.minY) < 2 })
+        else { return nil }
+        return Info(frame: frame, title: attribute(kAXTitleAttribute, of: window) as? String)
+    }
+
+    private static func attribute(_ name: String, of element: AXUIElement) -> CFTypeRef? {
+        var value: CFTypeRef?
+        AXUIElementCopyAttributeValue(element, name as CFString, &value)
+        return value
+    }
+
+    private static func frontmost(of pid: pid_t) -> Info? {
+        onScreen(of: pid).first.map { Info(frame: $0, title: nil) }
+    }
+
+    /// Device-sized windows on screen, front to back.
+    private static func onScreen(of pid: pid_t) -> [CGRect] {
+        let windows = CGWindowListCopyWindowInfo(
+            [.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        return windows.compactMap { window in
+            guard window[kCGWindowOwnerPID as String] as? pid_t == pid,
                   window[kCGWindowLayer as String] as? Int == 0,
                   let bounds = window[kCGWindowBounds as String] as? NSDictionary,
                   let rect = CGRect(dictionaryRepresentation: bounds),
@@ -202,6 +262,6 @@ enum SimulatorWindow {
                   rect.width > 150, rect.height > 150
             else { return nil }
             return rect
-        }.first
+        }
     }
 }

@@ -39,6 +39,7 @@ final class AppModel {
     /// The `udid/bundle id` whose preferences were last asked for.
     private var defaultsRequest: String?
     private var bootedUDIDs: Set<String> = []
+    private var followedTitle: String?
     private var showsDefaults = false
     var notice: Notice?
     var confirmation: Confirmation?
@@ -73,6 +74,18 @@ final class AppModel {
         selectedUDID = udid
         clearDeviceState()
         await perform { try await self.loadSelectedDevice() }
+    }
+
+    /// Selects the simulator whose window the user is on. Only a change of window moves the
+    /// selection, so a device picked by hand in the panel stays picked.
+    func follow(windowTitle title: String) async {
+        guard title != followedTitle, !isBusy else { return }
+        followedTitle = title
+        // It may have booted since the list was read.
+        if SimulatorWindowTitle.device(for: title, in: iosDevices) == nil { await refresh() }
+        if let device = SimulatorWindowTitle.device(for: title, in: iosDevices) {
+            await selectDevice(device.udid)
+        }
     }
 
     func selectApp(_ bundleIdentifier: String?) {

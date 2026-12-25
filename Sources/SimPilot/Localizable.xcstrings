@@ -74,6 +74,16 @@
         }
       }
     },
+    "Allow…" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permitir…"
+          }
+        }
+      }
+    },
     "App Actions" : {
       "localizations" : {
         "es" : {
@@ -1003,6 +1013,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Se vaciará el llavero de todas las apps de %@."
+          }
+        }
+      }
+    },
+    "To follow the simulator you're using, allow SimPilot in Accessibility." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Para seguir el simulador que estás usando, permite SimPilot en Accesibilidad."
           }
         }
       }

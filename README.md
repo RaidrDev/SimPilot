@@ -26,7 +26,12 @@ or open it on its own, for instance to boot a simulator.
 - **Disk:** see what each simulator takes up and delete the unavailable or shut down ones.
 
 Destructive actions ask first. In English and Spanish. Requires macOS 14 or later and Xcode with
-an iOS Simulator runtime. Following the Simulator window needs no privacy permission.
+an iOS Simulator runtime.
+
+Following the Simulator window needs no permission. Telling several booted simulators apart
+does: allow SimPilot in **System Settings → Privacy & Security → Accessibility**, which it uses
+only to read Simulator's window title, position and minimized state. A build signed ad hoc (the
+default here) loses that permission every time you rebuild.
 
 ## Build
 
