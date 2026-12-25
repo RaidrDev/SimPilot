@@ -88,4 +88,18 @@ final class UpTests: XCTestCase {
         }
         XCTAssertEqual(try XcodeContainer.find(in: other)?.file.lastPathComponent, "App.xcworkspace")
     }
+
+    func testASpecAtTheRootWinsOverAProjectFurtherDown() async throws {
+        let root = try temporaryDirectory(for: self)
+        try FileManager.default.createDirectory(
+            at: root.appendingPathComponent("Example/Demo.xcodeproj"), withIntermediateDirectories: true)
+        try Data("name: Real".utf8).write(to: root.appendingPathComponent("project.yml"))
+        var cli: AgentCLI = self.cli
+        cli = AgentCLI(claims: cli.claims, owner: "me", directory: root)
+        cli.tools = tools
+        cli.pause = { _ in }
+        _ = await cli.run(["up"])
+        XCTAssertEqual(tools.commands.first?.first, "xcodegen", "\(tools.commands)")
+        XCTAssertFalse(tools.commands.contains { $0.contains { $0.hasSuffix("Demo.xcodeproj") } })
+    }
 }

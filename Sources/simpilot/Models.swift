@@ -9,6 +9,8 @@ struct SimDevice: Identifiable, Hashable, Sendable {
     let isAvailable: Bool
     /// Bytes used by the device's data and logs, as reported by simctl.
     let diskSize: Int64
+    /// The model's identifier, such as `…SimDeviceType.iPhone-17`.
+    var deviceType: String?
 
     var id: String { udid }
     var isBooted: Bool { state == "Booted" }

@@ -38,7 +38,7 @@ struct XcodeContainer: Equatable {
     private static let skipped: Set<String> = ["build", "Pods", "node_modules", "DerivedData", "dd", "Carthage"]
 
     /// The one in `folder`, or a level below (`ios/`). Workspaces come before projects.
-    static func find(in folder: URL) throws -> XcodeContainer? {
+    static func find(in folder: URL, depth: Int = 1) throws -> XcodeContainer? {
         func contents(_ folder: URL) -> [URL] {
             ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [])
                 .filter { !$0.lastPathComponent.hasPrefix(".") }
@@ -46,7 +46,7 @@ struct XcodeContainer: Equatable {
         let top = contents(folder)
         let below = top.filter { !skipped.contains($0.lastPathComponent) && !$0.pathExtension.hasPrefix("xc") }
             .flatMap(contents)
-        for level in [top, below] {
+        for level in [top, below].prefix(depth + 1) {
             for kind in ["xcworkspace", "xcodeproj"] {
                 let found = level.filter { $0.pathExtension == kind }
                 if found.count == 1 { return XcodeContainer(file: found[0]) }
@@ -126,7 +126,7 @@ extension AgentCLI {
         }
 
         let service = claims.service
-        try? await ui?.prepare(device)
+        if device.isBooted { try? await ui?.prepare(device) }
         await service.terminate(product.bundle, on: device.udid)
         if arguments.flag("fresh") { try? await service.uninstall(product.bundle, on: device.udid) }
         try await service.install(product.path, on: device.udid)
@@ -140,11 +140,13 @@ extension AgentCLI {
         if let given = arguments["workspace"] ?? arguments["project"] {
             return XcodeContainer(file: URL(fileURLWithPath: given, relativeTo: directory).absoluteURL)
         }
-        if let found = try XcodeContainer.find(in: directory) { return found }
+        let spec = directory.appendingPathComponent("project.yml")
+        let described = FileManager.default.fileExists(atPath: spec.path)
+        // A spec here says what this folder builds: a project further down is something else.
+        if let found = try XcodeContainer.find(in: directory, depth: described ? 0 : 1) { return found }
         // Projects described by XcodeGen are often not committed. Theirs is generated out of the
         // way, so the repository stays as it was found.
-        let spec = directory.appendingPathComponent("project.yml")
-        if FileManager.default.fileExists(atPath: spec.path) {
+        if described {
             let name = directory.standardizedFileURL.path.replacingOccurrences(of: "/", with: "-")
             let generated = URL.cachesDirectory.appendingPathComponent("SimPilot/projects/\(name)")
             try FileManager.default.createDirectory(at: generated, withIntermediateDirectories: true)

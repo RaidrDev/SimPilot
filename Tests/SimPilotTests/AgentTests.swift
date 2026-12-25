@@ -5,6 +5,7 @@ import XCTest
 private final class FakeMac: @unchecked Sendable {
     struct Device { var name: String; var state: String }
     var devices: [String: Device] = [:]
+    private var types: [String: String] = [:]
     private var created = 0
 
     func answer(_ a: [String]) throws -> Data {
@@ -18,12 +19,13 @@ private final class FakeMac: @unchecked Sendable {
             """#.utf8)
         case "list":
             let entries = devices.map { udid, device in
-                #"{"udid":"\#(udid)","name":"\#(device.name)","state":"\#(device.state)","isAvailable":true}"#
+                #"{"udid":"\#(udid)","name":"\#(device.name)","state":"\#(device.state)","isAvailable":true,"deviceTypeIdentifier":"\#(types[udid] ?? "t.pro")"}"#
             }
             return Data(#"{"devices":{"\#(iosRuntime)":[\#(entries.joined(separator: ","))]}}"#.utf8)
         case "create":
             created += 1
             devices["new\(created)"] = Device(name: a[1], state: "Shutdown")
+            types["new\(created)"] = a[2]
             return Data("new\(created)\n".utf8)
         case "bootstatus": devices[a[1]]?.state = "Booted"
         case "shutdown": devices[a[1]]?.state = "Shutdown"
@@ -36,7 +38,7 @@ private final class FakeMac: @unchecked Sendable {
 }
 
 final class AgentTests: XCTestCase {
-    private let fake = FakeSimctl()
+    fileprivate let fake = FakeSimctl()
     private let mac = FakeMac()
     private var registry: ClaimRegistry!
     private var folder: URL!
@@ -48,7 +50,7 @@ final class AgentTests: XCTestCase {
         fake.handler = { [mac] in try mac.answer($0) }
     }
 
-    private func cli(_ owner: String, later: TimeInterval = 0) -> AgentCLI {
+    fileprivate func cli(_ owner: String, later: TimeInterval = 0) -> AgentCLI {
         var claims = ClaimService(service: SimulatorService(simctl: fake), registry: registry)
         claims.now = { Date(timeIntervalSinceReferenceDate: 1000 + later) }
         var cli = AgentCLI(claims: claims, owner: owner, directory: folder)
@@ -191,5 +193,21 @@ final class AgentTests: XCTestCase {
             XCTAssertEqual(status, 64, bad.joined(separator: " "))
         }
         XCTAssertEqual(fake.commands.count, before, "a mistyped command runs nothing")
+    }
+}
+
+extension AgentTests {
+    func testClaimingATypeAgainReusesTheSimulator() async throws {
+        for _ in 0..<2 {
+            let output = await cli("a").run(["claim", "--type", "iPhone Air"])
+            XCTAssertEqual(output.status, 0, output.text)
+        }
+        _ = await cli("a").run(["claim", "--type", "iPhone 17"])
+        _ = await cli("a").run(["claim", "--type", "iPhone Air"])
+        XCTAssertEqual(fake.commands.filter { $0.first == "create" }.count, 2)
+        let unknown = await cli("a").run(["claim", "--type", "iPhone 99"])
+        XCTAssertEqual(unknown.status, 1, unknown.text)
+        _ = await cli("a").run(["open-url", "x://y"])
+        XCTAssertEqual(fake.commands.last, ["openurl", "new1", "x://y"], "the one claimed last is in use")
     }
 }

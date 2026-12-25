@@ -36,10 +36,22 @@ struct ClaimService: Sendable {
                 claims.append(claim)
                 return (claim, device)
             }
-            if deviceType == nil, let index = claims.lastIndex(where: { $0.owner == owner }),
-               let device = devices.first(where: { $0.udid == claims[index].udid }) {
-                claims[index].lastUsed = now()
-                return (claims[index], device)
+            // A model that doesn't exist matches no claim, and creating it says so.
+            let wanted: String? = if let deviceType {
+                try await service.deviceType(named: deviceType) ?? ""
+            } else {
+                nil
+            }
+            // The caller's latest of that type. It moves to the end: the latest is the one in use.
+            if let index = claims.lastIndex(where: { claim in
+                claim.owner == owner && devices.contains {
+                    $0.udid == claim.udid && (wanted == nil || $0.deviceType == wanted)
+                }
+            }), let device = devices.first(where: { $0.udid == claims[index].udid }) {
+                var claim = claims.remove(at: index)
+                claim.lastUsed = now()
+                claims.append(claim)
+                return (claim, device)
             }
             let device = try await service.create(
                 name: Self.temporaryPrefix + Owner.label(of: owner), deviceType: deviceType)
@@ -50,8 +62,9 @@ struct ClaimService: Sendable {
         }
     }
 
-    /// The device a command acts on, refusing one that someone else holds.
-    func device(owner: String, query: String?, force: Bool) async throws -> SimDevice {
+    /// The device a command acts on: one the caller claimed, unless forced. With `releasing`,
+    /// also one nobody holds any more, which is only being let go.
+    func device(owner: String, query: String?, force: Bool, releasing: Bool = false) async throws -> SimDevice {
         let devices = try await service.devices()
         return try await registry.update { claims in
             let device: SimDevice
@@ -63,11 +76,16 @@ struct ClaimService: Sendable {
             } else {
                 throw ClaimError(message: "You have no simulator. Run `simpilot claim` first, or pass --device.")
             }
-            if let index = claims.firstIndex(where: { $0.udid == device.udid }) {
-                if claims[index].owner == owner {
-                    claims[index].lastUsed = now()
-                } else if !force, !claims[index].isStale(now: now()) {
+            let index = claims.firstIndex(where: { $0.udid == device.udid })
+            if let index, claims[index].owner == owner {
+                claims[index].lastUsed = now()
+            } else if !force {
+                if let index, !claims[index].isStale(now: now()) {
                     throw ClaimError(message: "\(device.name) is in use by \(claims[index].ownerLabel). Pass --force to act on it anyway.")
+                }
+                if !releasing {
+                    throw ClaimError(message: "You have not claimed \(device.name). Run `simpilot claim "
+                        + "--device \(device.udid)` first, or pass --force.")
                 }
             }
             return device

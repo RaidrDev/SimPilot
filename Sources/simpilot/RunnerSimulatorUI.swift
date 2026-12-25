@@ -12,9 +12,9 @@ struct RunnerSimulatorUI: SimulatorUI {
     private let running = RunningApps()
 
     func prepare(_ device: SimDevice) async throws {
-        let (port, fresh) = try await runners.start(on: device.udid)
+        let (runner, fresh) = try await runners.start(on: device.udid)
         // Starting the runner has already covered the app.
-        if !fresh { _ = try RunnerConnection.send(["command": "home"], to: port) }
+        if !fresh { _ = try RunnerConnection.send(["command": "home"], to: runner) }
         // Time for the app to do what it does when a person leaves it, such as saving.
         try await Task.sleep(for: .seconds(1))
     }
@@ -24,7 +24,7 @@ struct RunnerSimulatorUI: SimulatorUI {
     }
 
     func screen(of device: SimDevice) async throws -> UIScreen {
-        let (port, fresh) = try await runners.start(on: device.udid)
+        let (runner, fresh) = try await runners.start(on: device.udid)
         var cached = await running.apps[device.udid]
         // The app last launched is nearly always the one in front, so it is asked about before
         // asking launchd for the rest. Not after a fresh start: it may have to be brought back.
@@ -32,24 +32,24 @@ struct RunnerSimulatorUI: SimulatorUI {
         var apps = if let cached { cached } else { try await runningApps(on: device.udid) }
         // Starting the runner covers whatever was in front.
         if fresh, let last = lastApp(device.udid), apps.contains(last) {
-            _ = try RunnerConnection.send(["command": "activate", "app": last], to: port)
+            _ = try RunnerConnection.send(["command": "activate", "app": last], to: runner)
         }
-        var screen = try read(apps, on: device.udid, port: port)
+        var screen = try read(apps, on: device.udid, runner: runner)
         // None of the known apps is in front: maybe one that started since.
         if screen.app.isEmpty, cached != nil {
             apps = try await runningApps(on: device.udid)
-            if apps != cached { screen = try read(apps, on: device.udid, port: port) }
+            if apps != cached { screen = try read(apps, on: device.udid, runner: runner) }
         }
         await running.set(apps, for: device.udid)
         return screen
     }
 
-    private func read(_ apps: [String], on udid: String, port: UInt16) throws -> RunnerScreen {
+    private func read(_ apps: [String], on udid: String, runner: RunnerEndpoint) throws -> RunnerScreen {
         // The app last launched is the likeliest, so it is asked about first.
         let last = lastApp(udid)
         let ordered = apps.filter { $0 == last } + apps.filter { $0 != last }
         return try RunnerScreen(
-            answer: RunnerConnection.send(["command": "screen", "apps": ordered], to: port), port: port)
+            answer: RunnerConnection.send(["command": "screen", "apps": ordered], to: runner), runner: runner)
     }
 
     /// The apps that could be in front, as launchd names them.
@@ -88,6 +88,7 @@ struct RunnerScreen: UIScreen {
         var identifier: String?
         var enabled: Bool?
         var selected: Bool?
+        var secure: Bool?
         var x: Double?, y: Double?, width: Double?, height: Double?
         var erase: Int?
     }
@@ -102,20 +103,20 @@ struct RunnerScreen: UIScreen {
 
     let elements: [UIElement]
     let places: [Place]
-    var port: UInt16
+    let runner: RunnerEndpoint
 
-    init(answer: Data, port: UInt16) throws {
+    init(answer: Data, runner: RunnerEndpoint) throws {
         let decoded = try JSONDecoder().decode(Answer.self, from: answer)
         let items = decoded.elements
         app = decoded.app ?? ""
         elements = items.map {
             UIElement(kind: $0.kind, label: $0.label, value: $0.value ?? "", identifier: $0.identifier ?? "",
-                      enabled: $0.enabled ?? true, selected: $0.selected ?? false)
+                      enabled: $0.enabled ?? true, selected: $0.selected ?? false, secure: $0.secure)
         }
         places = items.map {
             Place(x: $0.x ?? 0, y: $0.y ?? 0, width: $0.width ?? 0, height: $0.height ?? 0, erase: $0.erase ?? 0)
         }
-        self.port = port
+        self.runner = runner
     }
 
     /// A summary line such as “keyboard shown” has nowhere to be touched.
@@ -135,25 +136,30 @@ struct RunnerScreen: UIScreen {
     func press(_ index: Int) throws {
         let point = try touchPoint(index)
         let answer = try RunnerConnection.send(
-            ["command": "tap", "x": point.x, "y": point.y, "label": elements[index].label], to: port)
+            ["command": "tap", "x": point.x, "y": point.y, "label": elements[index].label], to: runner)
+        try refuseCovered(answer, index, "so it was not tapped")
+    }
+
+    private func refuseCovered(_ answer: Data, _ index: Int, _ outcome: String) throws {
         if (try? JSONSerialization.jsonObject(with: answer) as? [String: Any])?["covered"] as? Bool == true {
             throw UIError(message: "\(elements[index].description) is on screen but something covers it, "
-                + "so it was not tapped. `scroll down` (or up) to bring it clear.")
+                + "\(outcome). `scroll down` (or up) to bring it clear.")
         }
     }
 
     func setText(_ text: String, at index: Int) throws {
         let place = try place(index)
-        _ = try RunnerConnection.send([
+        let answer = try RunnerConnection.send([
             "command": "type", "text": text, "erase": place.erase,
             "x": place.x + max(0, place.width / 2 - 8), "middleX": place.x,
             // A tall text view ends at the bottom; a one-line field is only sure in its middle.
             "y": place.y + (place.height > 60 ? place.height / 2 - 8 : 0),
-        ], to: port)
+        ], to: runner)
+        try refuseCovered(answer, index, "so nothing was typed")
     }
 
     func submit() throws {
-        _ = try RunnerConnection.send(["command": "submit"], to: port)
+        _ = try RunnerConnection.send(["command": "submit"], to: runner)
     }
 
     /// Drags across the element, or the middle of the screen: towards `direction`'s content.
@@ -174,13 +180,40 @@ struct RunnerScreen: UIScreen {
         }
         _ = try RunnerConnection.send([
             "command": "drag", "x": area.x - dx, "y": area.y - dy, "toX": area.x + dx, "toY": area.y + dy,
-        ], to: port)
+        ], to: runner)
+    }
+}
+
+/// Where a simulator's runner listens, and the secret it was started with.
+struct RunnerEndpoint: Equatable, Sendable {
+    let port: UInt16
+    let token: String
+
+    /// What only the runner holding `token` in the simulator `udid` can answer to `nonce`.
+    static func proof(token: String, nonce: String, udid: String) -> String {
+        let key = SymmetricKey(data: Data(token.utf8))
+        return HMAC<SHA256>.authenticationCode(for: Data("\(nonce)|\(udid)".utf8), using: key)
+            .map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Asks whoever listens to show it is that runner, without telling it the secret.
+    func isRunner(of udid: String, seconds: Int = 20) -> Bool {
+        let nonce = UUID().uuidString
+        guard let data = try? RunnerConnection.send(["command": "ping", "nonce": nonce], port: port, seconds: seconds),
+              let answer = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        else { return false }
+        return answer["udid"] as? String == udid
+            && answer["proof"] as? String == Self.proof(token: token, nonce: nonce, udid: udid)
     }
 }
 
 /// One request to a runner: a JSON line there, a JSON line back.
 enum RunnerConnection {
-    static func send(_ request: [String: Any], to port: UInt16, seconds: Int = 90) throws -> Data {
+    static func send(_ request: [String: Any], to runner: RunnerEndpoint, seconds: Int = 90) throws -> Data {
+        try send(request.merging(["token": runner.token]) { $1 }, port: runner.port, seconds: seconds)
+    }
+
+    static func send(_ request: [String: Any], port: UInt16, seconds: Int) throws -> Data {
         let gone = UIError(message: "The simulator's runner stopped answering. Run the command again.")
         let descriptor = socket(AF_INET, SOCK_STREAM, 0)
         guard descriptor >= 0 else { throw gone }
@@ -227,25 +260,45 @@ struct RunnerStore: Sendable {
     /// Where it is built, and what is running.
     let directory: URL
 
-    /// The port of the simulator's runner, starting it if need be; `fresh` when it just started.
-    func start(on udid: String) async throws -> (port: UInt16, fresh: Bool) {
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let portFile = directory.appendingPathComponent("\(udid).port")
-        if let port = alive(portFile) { return (port, false) }
+    /// How long the runner may take to build, and then to start.
+    private static let buildSeconds = 600, startSeconds = 120
 
-        let lock = try FileLock(directory.appendingPathComponent("\(udid).lock"))
+    private func file(_ udid: String, _ kind: String) -> URL { directory.appendingPathComponent("\(udid).\(kind)") }
+
+    /// The simulator's runner, starting it if need be; `fresh` when it just started.
+    func start(on udid: String) async throws -> (runner: RunnerEndpoint, fresh: Bool) {
+        // Its logs and results hold what was typed.
+        try PrivateFiles.folder(directory)
+        if let runner = running(on: udid) { return (runner, false) }
+
+        let lock = try FileLock(file(udid, "lock"))
         defer { lock.unlock() }
-        if let port = alive(portFile) { return (port, false) }
+        if let runner = running(on: udid) { return (runner, false) }
 
-        let testRun = try build()
+        // One that stopped answering, or that a cancelled command left starting.
+        ProcessRecord.kill(recordedIn: file(udid, "pid"))
+        let testRun = try await build()
+        let portFile = file(udid, "port")
         try? FileManager.default.removeItem(at: portFile)
-        let log = directory.appendingPathComponent("\(udid).log")
+        let token = UUID().uuidString + UUID().uuidString
+        try PrivateFiles.write(Data(token.utf8), to: file(udid, "token"))
+        let log = file(udid, "log")
+        try? FileManager.default.removeItem(at: log)
         let process = try Self.detached(
             ["/usr/bin/xcrun", "xcodebuild", "test-without-building", "-xctestrun", testRun.path,
              "-destination", "id=\(udid)"],
-            environment: ["TEST_RUNNER_SIMPILOT_PORT_FILE": portFile.path], log: log)
-        for _ in 0..<480 {
-            if let port = alive(portFile) { return (port, true) }
+            environment: ["TEST_RUNNER_SIMPILOT_PORT_FILE": portFile.path, "TEST_RUNNER_SIMPILOT_TOKEN": token],
+            log: log)
+        ProcessRecord.save(process, to: file(udid, "pid"))
+        let interrupt = KillOnInterrupt(process)
+        defer { interrupt.cancel() }
+        var started = false
+        defer { if !started { killpg(process, SIGKILL) } }
+        for _ in 0..<(Self.startSeconds * 4) {
+            if let runner = running(on: udid) {
+                started = true
+                return (runner, true)
+            }
             var status: Int32 = 0
             if waitpid(process, &status, WNOHANG) == process { break }
             try await Task.sleep(for: .milliseconds(250))
@@ -255,30 +308,27 @@ struct RunnerStore: Sendable {
 
     /// Ends the runner of a simulator that is being given back.
     func stop(on udid: String) {
-        let portFile = directory.appendingPathComponent("\(udid).port")
-        if let port = port(in: portFile) { _ = try? RunnerConnection.send(["command": "quit"], to: port, seconds: 5) }
+        if let runner = running(on: udid, seconds: 5) {
+            _ = try? RunnerConnection.send(["command": "quit"], to: runner, seconds: 5)
+        }
         // xcodebuild takes minutes to notice on its own, more so once the simulator is deleted.
-        let end = Process()
-        end.executableURL = URL(fileURLWithPath: "/usr/bin/pkill")
-        end.arguments = ["-KILL", "-f", "test-without-building .*-destination id=\(udid)"]
-        if (try? end.run()) != nil { end.waitUntilExit() }
-        for kind in ["port", "log", "lock"] {
-            try? FileManager.default.removeItem(at: directory.appendingPathComponent("\(udid).\(kind)"))
+        // Only the one started here: others may be testing on the same simulator.
+        ProcessRecord.kill(recordedIn: file(udid, "pid"))
+        for kind in ["port", "token", "pid", "log", "lock"] {
+            try? FileManager.default.removeItem(at: file(udid, kind))
         }
     }
 
-    private func port(in file: URL) -> UInt16? {
-        (try? String(contentsOf: file, encoding: .utf8)).flatMap(UInt16.init)
-    }
-
-    private func alive(_ file: URL) -> UInt16? {
-        guard let port = port(in: file), (try? RunnerConnection.send(["command": "ping"], to: port, seconds: 20)) != nil
-        else { return nil }
-        return port
+    /// The runner that answers for this simulator: not whatever took over its old port.
+    func running(on udid: String, seconds: Int = 20) -> RunnerEndpoint? {
+        func read(_ kind: String) -> String? { try? String(contentsOf: file(udid, kind), encoding: .utf8) }
+        guard let port = read("port").flatMap(UInt16.init), let token = read("token") else { return nil }
+        let runner = RunnerEndpoint(port: port, token: token)
+        return runner.isRunner(of: udid, seconds: seconds) ? runner : nil
     }
 
     /// The `.xctestrun` of the runner built from these sources by this Xcode.
-    private func build() throws -> URL {
+    private func build() async throws -> URL {
         guard let sources, FileManager.default.fileExists(atPath: sources.path) else {
             throw UIError(message: "The runner's sources are missing: reinstall with install.sh.")
         }
@@ -293,26 +343,51 @@ struct RunnerStore: Sendable {
         let done = folder.appendingPathComponent("done")
         if FileManager.default.fileExists(atPath: done.path), let found = testRun() { return found }
 
+        // A command that was killed leaves its build running: it must not write under this one.
+        let record = directory.appendingPathComponent("build.pid")
+        ProcessRecord.kill(recordedIn: record)
         // Built from a copy: xcodebuild writes next to the project, and the app is signed.
         try? FileManager.default.removeItem(at: folder)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let copy = folder.appendingPathComponent("source")
         try FileManager.default.copyItem(at: sources, to: copy)
         let log = folder.appendingPathComponent("build.log")
-        var status: Int32 = 0
         let process = try Self.detached(
             ["/usr/bin/xcrun", "xcodebuild", "build-for-testing",
              "-project", copy.appendingPathComponent("SimPilotRunner.xcodeproj").path, "-scheme", "Runner",
              "-destination", "generic/platform=iOS Simulator",
              "-derivedDataPath", folder.appendingPathComponent("dd").path],
             environment: [:], log: log)
-        waitpid(process, &status, 0)
+        ProcessRecord.save(process, to: record)
+        let interrupt = KillOnInterrupt(process)
+        defer { interrupt.cancel() }
+        let status = try await Self.wait(for: process, seconds: Self.buildSeconds)
+        try? FileManager.default.removeItem(at: record)
         guard status == 0, let found = testRun() else {
             throw UIError(message: "The runner did not build. See \(log.path)")
         }
         FileManager.default.createFile(atPath: done.path, contents: nil)
         removeBuilds(except: folder)
         return found
+    }
+
+    /// The exit status, killing the process and its children when it takes too long.
+    static func wait(for process: pid_t, seconds: Int) async throws -> Int32 {
+        var status: Int32 = 0
+        let deadline = ContinuousClock.now + .seconds(seconds)
+        do {
+            while waitpid(process, &status, WNOHANG) == 0 {
+                if ContinuousClock.now >= deadline {
+                    throw UIError(message: "Building the runner took more than \(seconds) s.")
+                }
+                try await Task.sleep(for: .milliseconds(100))
+            }
+        } catch {
+            killpg(process, SIGKILL)
+            waitpid(process, &status, 0)
+            throw error
+        }
+        return status
     }
 
     /// Builds of older sources or Xcodes take space and are never used again.
@@ -344,7 +419,7 @@ struct RunnerStore: Sendable {
 
     /// Starts a process that outlives this command: its own session, and none of our pipes,
     /// so whoever waits for `simpilot` to finish doesn't wait for the runner too.
-    private static func detached(_ command: [String], environment: [String: String], log: URL) throws -> pid_t {
+    static func detached(_ command: [String], environment: [String: String], log: URL) throws -> pid_t {
         var files: posix_spawn_file_actions_t?
         posix_spawn_file_actions_init(&files)
         defer { posix_spawn_file_actions_destroy(&files) }
@@ -354,7 +429,14 @@ struct RunnerStore: Sendable {
         var attributes: posix_spawnattr_t?
         posix_spawnattr_init(&attributes)
         defer { posix_spawnattr_destroy(&attributes) }
-        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT))
+        posix_spawnattr_setflags(&attributes, Int16(
+            POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK))
+        // Without what this process ignores or blocks, so it can still be interrupted.
+        var all = sigset_t(), none = sigset_t()
+        sigfillset(&all)
+        sigemptyset(&none)
+        posix_spawnattr_setsigdefault(&attributes, &all)
+        posix_spawnattr_setsigmask(&attributes, &none)
 
         let variables = ProcessInfo.processInfo.environment.merging(environment) { $1 }
         let arguments = command.map { strdup($0) } + [nil]
@@ -379,5 +461,58 @@ private struct FileLock {
 
     func unlock() {
         close(descriptor)
+    }
+}
+
+/// A process this command started, remembered so that it, and only it, can be ended later.
+enum ProcessRecord {
+    /// When the process started: a number alone may by now belong to another one.
+    private static func start(of process: pid_t) -> String? {
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.stride
+        var name = [CTL_KERN, KERN_PROC, KERN_PROC_PID, process]
+        guard sysctl(&name, 4, &info, &size, nil, 0) == 0, size > 0 else { return nil }
+        let time = info.kp_proc.p_un.__p_starttime
+        return "\(time.tv_sec).\(time.tv_usec)"
+    }
+
+    static func save(_ process: pid_t, to file: URL) {
+        guard let start = start(of: process) else { return }
+        try? PrivateFiles.write(Data("\(process) \(start)".utf8), to: file)
+    }
+
+    /// Kills the recorded process and its children, if it is still the same one.
+    static func kill(recordedIn file: URL) {
+        let parts = (try? String(contentsOf: file, encoding: .utf8))?.split(separator: " ") ?? []
+        guard parts.count == 2, let process = pid_t(parts[0]), process > 1,
+              start(of: process) == String(parts[1])
+        else { return }
+        // Each was started as the leader of its own group.
+        killpg(process, SIGKILL)
+        try? FileManager.default.removeItem(at: file)
+    }
+}
+
+/// Takes a detached process down when the command waiting for it is interrupted.
+private struct KillOnInterrupt {
+    private static let signals = [SIGINT, SIGTERM, SIGHUP]
+    private let sources: [DispatchSourceSignal]
+
+    init(_ group: pid_t) {
+        sources = Self.signals.map { number in
+            signal(number, SIG_IGN)
+            let source = DispatchSource.makeSignalSource(signal: number, queue: .global())
+            source.setEventHandler {
+                killpg(group, SIGKILL)
+                _exit(128 + number)
+            }
+            source.resume()
+            return source
+        }
+    }
+
+    func cancel() {
+        sources.forEach { $0.cancel() }
+        Self.signals.forEach { signal($0, SIG_DFL) }
     }
 }

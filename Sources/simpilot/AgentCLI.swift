@@ -7,6 +7,7 @@ struct AgentCLI: Sendable {
     let directory: URL
     var ui: SimulatorUI?
     var tools: ToolRunning = ProcessTools()
+    var environment: [String: String] = ProcessInfo.processInfo.environment
     var pause: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
 
     private var service: SimulatorService { claims.service }
@@ -52,7 +53,8 @@ struct AgentCLI: Sendable {
        `simpilot logs` shows what the app itself logged.
     4. Keep what you verified as a test: check it as you go with `simpilot expect "Welcome"` or \
     `expect "Sound" --value 1` or `expect Save --disabled`, then `simpilot save flows/signup.flow`. Expect what should be \
-    true, not what a bug shows. `simpilot run flows/signup.flow --report build/report` replays it; \
+    true, not what a bug shows. Checks need the whole label (`--partial` for part of it); with \
+    the keyboard up, `submit` before checking that something is `--gone`. `simpilot run flows/signup.flow --report build/report` replays it; \
     start it with `launch --bundle <id> --fresh` so it runs from a clean install.
     5. Also: `open-url`, `push`, `privacy grant|revoke|reset`, `ui --appearance dark --text-size max`, \
     `status-bar clean`, `screenshot <file.png>`, `shots` for every language and appearance.
@@ -107,14 +109,17 @@ struct AgentCLI: Sendable {
                                              reaches its delete action
       do "<command>" "<command>" …           Several steps at once; prints what changed overall:
                                              do 'type Email a@b.com' 'tap Continue'
-      wait <target> [--gone] [--timeout <seconds>]
-      expect <target> [--value <v>] [--gone] [--enabled|--disabled]
+      wait <target> [--gone] [--partial] [--timeout <seconds>]
+      expect <target> [--value <v>] [--gone] [--enabled|--disabled] [--partial]
                                              Checks it (for up to 5 s) and records the check:
                                              `expect "Sound" --value 1` for a switch that is on,
                                              `expect Save --disabled` for what must not be possible
 
     Targets match, in this order: exact label, identifier, a field's content, label ignoring
     case, part of a label. Controls win over text. Several matches are an error: use @n.
+    `wait` and `expect` need the whole label (--partial takes part of it). With --gone, any label
+    holding the text counts as still there, and it fails while the keyboard hides part of the
+    screen. Only what is on screen is seen: scrolled away is not the same as gone.
       logs [--last 2m] [--match <text>]      What the app itself logged
 
     Flows
@@ -134,7 +139,10 @@ struct AgentCLI: Sendable {
             [--sizes standard,large,max] [--wait <seconds>]
       guide [--skill]                        Instructions for CLAUDE.md or AGENTS.md, or as a skill
 
-      --device <udid|name> targets a simulator other than yours; --force ignores another claim.
+      --device <udid|name> targets a simulator other than your latest; it must be claimed by you.
+      --force acts on one you have not claimed.
+      What is typed in a password field is saved as ${SIMPILOT_SECRET_…}: set it to `run`.
+      A flow can't use --force or --device; its screenshots go into the --report folder.
       SIMPILOT_OWNER overrides the owner, which is otherwise the current git worktree.
     """
 
@@ -177,7 +185,8 @@ struct AgentCLI: Sendable {
             return try await up(arguments)
         case "release":
             let udid = try await arguments["device"].asyncMap {
-                try await claims.device(owner: owner, query: $0, force: arguments.flag("force")).udid
+                try await claims.device(
+                    owner: owner, query: $0, force: arguments.flag("force"), releasing: true).udid
             }
             let me = owner
             let released = try await claims.release { claim in
@@ -210,6 +219,10 @@ struct AgentCLI: Sendable {
         return (claim, device)
     }
 
+    private func bundle(ofAppAt app: URL) -> String? {
+        NSDictionary(contentsOf: app.appendingPathComponent("Info.plist"))?["CFBundleIdentifier"] as? String
+    }
+
     private func forget(_ udids: [String]) {
         for udid in udids {
             ui?.stop(udid: udid)
@@ -228,8 +241,20 @@ struct AgentCLI: Sendable {
         if command == "save" { return try saveFlow(arguments, on: device) }
         guard let action else { return try await screenCommand(command, arguments, on: device) }
         // The runner takes the screen while it starts, so it goes first. If it can't, the app
-        // still launches, and reading the screen says why.
-        if command == "terminate" { try? await ui?.prepare(device) }
+        // still launches, and reading the screen says why. Whatever closes the app sends it to
+        // the background first, so it saves what it has.
+        let closing: String? = switch command {
+        case "terminate": arguments["bundle"]
+        case "defaults" where arguments.word(1) == "delete": arguments["bundle"]
+        // Unknown when the .app can't be read: then it may well be the one in front.
+        case "install": arguments.word(1).map { bundle(ofAppAt: url($0)) ?? "" }
+        default: nil
+        }
+        // Only for the app in use: leaving it for another one's sake would change the screen.
+        let driven = SessionStore(registry: claims.registry).load(device.udid).app
+        if let closing, device.isBooted, driven == nil || closing.isEmpty || closing == driven {
+            try? await ui?.prepare(device)
+        }
         if command == "launch" || command == "relaunch" {
             if arguments.flag("fresh") {
                 // Erasing an app's data is only free on a simulator made for this.
@@ -245,6 +270,8 @@ struct AgentCLI: Sendable {
         var result = try await action(device)
 
         switch command {
+        case "install":
+            if let closing { try closed(closing, on: device) }
         case "launch":
             let bundle = try arguments.option("bundle")
             return try await opened(bundle, on: device, step: ["launch", "--bundle", bundle]
@@ -255,9 +282,15 @@ struct AgentCLI: Sendable {
                 "relaunch", "--bundle", bundle, "--lang", try arguments.option("lang")]
                 + (arguments.flag("fresh") ? ["--fresh"] : []))
         case "terminate", "uninstall":
-            try closed(on: device)
-        case "open-url", "push", "privacy", "ui", "status-bar", "screenshot":
+            try closed(try arguments.option("bundle"), on: device)
+        case "defaults" where arguments.word(1) == "delete":
+            // Closed so it reads the change: not a crash for the next command to report.
+            try closed(try arguments.option("bundle"), on: device)
+        case "open-url", "push", "privacy", "ui", "status-bar":
             try record(arguments.original, on: device)
+        case "screenshot":
+            // A flow only takes a file name, saved in its report.
+            try record([command, url(try arguments.required(1, "the PNG to write")).lastPathComponent], on: device)
         default:
             break
         }
@@ -365,7 +398,8 @@ struct AgentCLI: Sendable {
         let service = service
         return { device in
             let store = UserDefaultsStore(simctl: service.simctl)
-            let plist = UserDefaultsStore.plistURL(
+            // The app writes there, and may have linked its preferences to any file of the Mac.
+            let plist = try UserDefaultsStore.containedPlistURL(
                 container: try await service.dataContainer(of: bundle, on: device.udid),
                 bundleIdentifier: bundle)
             if let key {
@@ -390,6 +424,7 @@ struct AgentCLI: Sendable {
         }
         let service = service
         let pause = pause
+        let ui = ui
         return { device in
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             let appearanceBefore = try? await service.appearance(of: device.udid)
@@ -407,6 +442,7 @@ struct AgentCLI: Sendable {
                         for (name, size) in sizes {
                             try await service.setAppearance(appearance, on: device.udid)
                             try await service.setContentSize(size, on: device.udid)
+                            try? await ui?.prepare(device)
                             try await service.relaunch(bundle, on: device.udid, language: language)
                             // Time for the first screen to appear.
                             try await pause(.seconds(seconds))
@@ -476,7 +512,7 @@ struct AgentCLI: Sendable {
 
 /// Positional words, `--name value` options and `--name` flags.
 struct CLIArguments {
-    private static let flags: Set<String> = ["force", "no-boot", "gone", "submit", "fresh", "if-present", "skill", "enabled", "disabled"]
+    private static let flags: Set<String> = ["force", "no-boot", "gone", "partial", "submit", "fresh", "if-present", "skill", "enabled", "disabled"]
     private static let options: Set<String> = [
         "device", "type", "purpose", "bundle", "lang", "appearance", "text-size",
         "out", "languages", "appearances", "sizes", "wait", "match", "in", "timeout", "report", "last", "value", "scheme", "project", "workspace",

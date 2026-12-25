@@ -23,6 +23,12 @@ struct SimulatorService: Sendable {
         try await simctl.run(["shutdown", udid])
     }
 
+    /// The identifier of the model called `name` on the newest iOS runtime.
+    func deviceType(named name: String) async throws -> String? {
+        try SimctlParser.runtimes(from: await simctl.run(["list", "-j", "runtimes"])).first?
+            .deviceTypes.first { $0.name.caseInsensitiveCompare(name) == .orderedSame }?.identifier
+    }
+
     /// Creates an iPhone on the newest iOS runtime; `deviceType` picks another model by name.
     func create(name: String, deviceType: String?) async throws -> SimDevice {
         let runtimes = try SimctlParser.runtimes(from: await simctl.run(["list", "-j", "runtimes"]))
@@ -39,7 +45,7 @@ struct SimulatorService: Sendable {
         }
         let udid = try await text(["create", name, type.identifier, runtime.identifier])
         return SimDevice(udid: udid, name: name, runtimeIdentifier: runtime.identifier,
-                         state: "Shutdown", isAvailable: true, diskSize: 0)
+                         state: "Shutdown", isAvailable: true, diskSize: 0, deviceType: type.identifier)
     }
 
     /// A new simulator covers the screen with keyboard tutorials the first time it types.
