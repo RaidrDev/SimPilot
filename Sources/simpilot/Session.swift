@@ -41,9 +41,20 @@ enum FlowFile {
     /// environment. Only names with this prefix, so a flow can't read any other variable.
     static let secretPrefix = "SIMPILOT_SECRET_"
 
-    static func secretName(for target: String) -> String {
-        secretPrefix + target.uppercased().map { $0.isASCII && ($0.isLetter || $0.isNumber) ? String($0) : "_" }
+    /// A name no earlier step uses: each password typed gets its own, even in the same field, as a
+    /// wrong one and then the right one are not the same.
+    static func secretName(for target: String, after steps: [[String]]) -> String {
+        let plain = target.uppercased().map { $0.isASCII && ($0.isLetter || $0.isNumber) ? String($0) : "_" }
             .joined().trimmingCharacters(in: CharacterSet(charactersIn: "_"))
+        // Nothing is left of a name in another script.
+        let base = secretPrefix + (plain.isEmpty ? "PASSWORD" : plain)
+        let taken = Set(steps.joined().compactMap(secret))
+        var name = base, number = 2
+        while taken.contains(name) {
+            name = "\(base)_\(number)"
+            number += 1
+        }
+        return name
     }
 
     /// The variable a word such as `${SIMPILOT_SECRET_PASSWORD}` names.

@@ -8,6 +8,8 @@ struct AgentCLI: Sendable {
     var ui: SimulatorUI?
     var tools: ToolRunning = ProcessTools()
     var environment: [String: String] = ProcessInfo.processInfo.environment
+    /// The password a flow's `type` step stands for; only a password field gets it.
+    var secret: String?
     var pause: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
 
     private var service: SimulatorService { claims.service }
@@ -56,6 +58,8 @@ struct AgentCLI: Sendable {
     true, not what a bug shows. Checks need the whole label (`--partial` for part of it); with \
     the keyboard up, `submit` before checking that something is `--gone`. `simpilot run flows/signup.flow --report build/report` replays it; \
     start it with `launch --bundle <id> --fresh` so it runs from a clean install.
+       Passwords are not saved: a flow says `${SIMPILOT_SECRET_…}`, so set those variables before \
+    `run`. They are only typed in password fields. A flow's screenshots are kept only with `--report`.
     5. Also: `open-url`, `push`, `privacy grant|revoke|reset`, `ui --appearance dark --text-size max`, \
     `status-bar clean`, `screenshot <file.png>`, `shots` for every language and appearance.
     6. `simpilot release` when you finish: it deletes the temporary simulator.
@@ -142,7 +146,8 @@ struct AgentCLI: Sendable {
       --device <udid|name> targets a simulator other than your latest; it must be claimed by you.
       --force acts on one you have not claimed.
       What is typed in a password field is saved as ${SIMPILOT_SECRET_…}: set it to `run`.
-      A flow can't use --force or --device; its screenshots go into the --report folder.
+      A flow can't use --force or --device; its screenshots go into the --report folder, and are
+      skipped without one.
       SIMPILOT_OWNER overrides the owner, which is otherwise the current git worktree.
     """
 
@@ -289,8 +294,7 @@ struct AgentCLI: Sendable {
         case "open-url", "push", "privacy", "ui", "status-bar":
             try record(arguments.original, on: device)
         case "screenshot":
-            // A flow only takes a file name, saved in its report.
-            try record([command, url(try arguments.required(1, "the PNG to write")).lastPathComponent], on: device)
+            try recordScreenshot(url(try arguments.required(1, "the PNG to write")).lastPathComponent, on: device)
         default:
             break
         }

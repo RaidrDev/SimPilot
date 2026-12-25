@@ -275,6 +275,7 @@ struct RunnerStore: Sendable {
         defer { lock.unlock() }
         if let runner = running(on: udid) { return (runner, false) }
 
+        retireUnauthenticated(udid)
         // One that stopped answering, or that a cancelled command left starting.
         ProcessRecord.kill(recordedIn: file(udid, "pid"))
         let testRun = try await build()
@@ -311,12 +312,23 @@ struct RunnerStore: Sendable {
         if let runner = running(on: udid, seconds: 5) {
             _ = try? RunnerConnection.send(["command": "quit"], to: runner, seconds: 5)
         }
+        retireUnauthenticated(udid)
         // xcodebuild takes minutes to notice on its own, more so once the simulator is deleted.
         // Only the one started here: others may be testing on the same simulator.
         ProcessRecord.kill(recordedIn: file(udid, "pid"))
         for kind in ["port", "token", "pid", "log", "lock"] {
             try? FileManager.default.removeItem(at: file(udid, kind))
         }
+    }
+
+    /// A runner left by a version without secrets has no record to end it by, but still obeys
+    /// being asked to quit.
+    func retireUnauthenticated(_ udid: String) {
+        guard !FileManager.default.fileExists(atPath: file(udid, "token").path),
+              let port = (try? String(contentsOf: file(udid, "port"), encoding: .utf8)).flatMap(UInt16.init)
+        else { return }
+        _ = try? RunnerConnection.send(["command": "quit"], port: port, seconds: 5)
+        try? FileManager.default.removeItem(at: file(udid, "port"))
     }
 
     /// The runner that answers for this simulator: not whatever took over its old port.

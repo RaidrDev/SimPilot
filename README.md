@@ -73,8 +73,10 @@ simpilot run flows/signup.flow --lang en-US --report build/report
 ```
 
 What was typed in a password field is not saved: the flow says `${SIMPILOT_SECRET_PASSWORD}` (named
-after the field), and `run` reads it from that environment variable. A flow can't use `--force` or
-`--device`, and a `screenshot` step only writes a plain file name into the report's folder. Still,
+after the field, one per password typed), and `run` reads it from that environment variable and
+only types it in a password field. A flow can't use `--force` or
+`--device`, and a `screenshot` step only writes a plain file name into the report's folder (without
+`--report` it is skipped). Still,
 read a flow from somebody else before running it: it drives the app as written.
 
 The report is a `report.md` with a screenshot of each step. Flows that target

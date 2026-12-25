@@ -157,8 +157,16 @@ struct UIDriver: Sendable {
         var message = gone
             ? "“\(target)” is still there after \(seconds.formatted()) s."
             : "“\(target)” did not appear in \(seconds.formatted()) s."
-        let found = try? Self.resolve(target, in: elements, seen: seen, match: wanted)
-        if gone, !has(elements) {
+        var found: Int?
+        var several: String?
+        do {
+            found = try Self.resolve(target, in: elements, seen: seen, match: wanted)
+        } catch let error as UIError where error.message.contains("matches several") {
+            several = error.message
+        } catch {}
+        if !gone, let several {
+            message = several
+        } else if gone, !has(elements) {
             message = "Can't tell that “\(target)” is gone: the keyboard covers part of the screen. "
                 + "`simpilot submit` closes it."
         } else if gone, let found, elements[found].label != target {

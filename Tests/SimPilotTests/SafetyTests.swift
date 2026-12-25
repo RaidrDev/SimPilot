@@ -6,6 +6,8 @@ import XCTest
 private final class ScreenApp: SimulatorUI, @unchecked Sendable {
     var elements: [UIElement] = []
     var crashed = false
+    /// The field reads as empty, as one holding its placeholder does.
+    var emptied = false
     private(set) var typed: [String] = []
     private(set) var pressed: [String] = []
     private(set) var prepared = 0
@@ -17,7 +19,7 @@ private final class ScreenApp: SimulatorUI, @unchecked Sendable {
         func press(_ index: Int) throws { app.pressed.append(elements[index].label) }
         func setText(_ text: String, at index: Int) throws {
             app.typed.append(text)
-            app.elements[index].value = app.elements[index].secure == true ? "••••" : text
+            app.elements[index].value = app.emptied ? "" : app.elements[index].secure == true ? "••••" : text
         }
         func scroll(_ direction: ScrollDirection, at index: Int?) throws {}
         func submit() throws {}
@@ -214,15 +216,13 @@ final class SafetyTests: XCTestCase {
     func testAFlowWritesOnlyNewFilesOfItsReport() async throws {
         try write("keep me", to: "notes.txt")
         try write("keep me", to: "shot.png")
-        for line in ["screenshot ../notes.txt", "screenshot \(folder.path)/shot.png", "screenshot notes.txt",
+        for line in ["screenshot ../notes.txt", "screenshot \(folder.path)/shot.png", "screenshot .hidden.png",
                      "screenshot ../shot.png", "screenshot -- ../shot.png"] {
             try write(line + "\n", to: "evil.flow")
             let output = await run("run", "evil.flow", "--report", "out")
             XCTAssertEqual(output.status, 64, line + ": " + output.text)
         }
         try write("screenshot shot.png\n", to: "ok.flow")
-        let without = await run("run", "ok.flow")
-        XCTAssertEqual(without.status, 64)
         for _ in 0..<2 {
             let output = await run("run", "ok.flow", "--report", "out")
             XCTAssertEqual(output.status, 0, output.text)
@@ -231,6 +231,99 @@ final class SafetyTests: XCTestCase {
         XCTAssertEqual(try read("out/screenshots-2/shot.png"), "png")
         XCTAssertEqual(try read("notes.txt"), "keep me")
         XCTAssertEqual(try read("shot.png"), "keep me")
+    }
+
+    func testASavedFlowWithScreenshotsReplaysWithAndWithoutAReport() async throws {
+        app.elements = [UIElement(kind: .button, label: "Home")]
+        _ = await run("launch", "--bundle", "com.x")
+        for name in ["home.png", "home.png", "home.jpg"] {
+            let output = await run("screenshot", "\(folder.path)/\(name)")
+            XCTAssertEqual(output.status, 0, output.text)
+        }
+        _ = await run("save", "s.flow")
+        XCTAssertTrue(try read("s.flow").hasSuffix("screenshot home.png\nscreenshot home-2.png\nscreenshot home-3.png\n"))
+
+        let without = await run("run", "s.flow")
+        XCTAssertEqual(without.status, 0, without.text)
+        XCTAssertTrue(without.text.contains("3 screenshot(s) skipped"), without.text)
+        try write("screenshot a.png\nscreenshot a.jpg\n", to: "h.flow")
+        let with = await run("run", "h.flow", "--report", "out")
+        XCTAssertEqual(with.status, 0, with.text)
+        XCTAssertEqual(try read("out/screenshots-1/a.png"), "png")
+        XCTAssertEqual(try read("out/screenshots-1/a-2.png"), "png")
+    }
+
+    func testAFlowIsCheckedBeforeAnyOfItRuns() async throws {
+        app.elements = [UIElement(kind: .button, label: "Home")]
+        for last in ["type Home ${SIMPILOT_SECRET_A}", "screenshot ../x.png", "release"] {
+            try write("tap Home\n\(last)\n", to: "m.flow")
+            try FileManager.default.createDirectory(
+                at: folder.appendingPathComponent("out"), withIntermediateDirectories: true)
+            try write("# m.flow: passed", to: "out/report.md")
+            let output = await run("run", "m.flow", "--report", "out")
+            XCTAssertEqual(output.status, 64, output.text)
+            XCTAssertTrue(try read("out/report.md").hasPrefix("# m.flow: failed"))
+        }
+        XCTAssertEqual(app.pressed, [])
+    }
+
+    func testAPasswordOnlyGoesIntoAPasswordField() async throws {
+        app.elements = [UIElement(kind: .field, label: "Search")]
+        cli.environment = ["SIMPILOT_SECRET_PASSWORD": "hunter2"]
+        try write("type Search ${SIMPILOT_SECRET_PASSWORD}\n", to: "steal.flow")
+        for command in [["run", "steal.flow"], ["do", "type Search ${SIMPILOT_SECRET_PASSWORD}"]] {
+            let output = await cli.run(command)
+            XCTAssertEqual(output.status, 1, output.text)
+            XCTAssertTrue(output.message.contains("not a password field"), output.message)
+            XCTAssertFalse(output.text.contains("hunter2"))
+        }
+        XCTAssertEqual(app.typed, [])
+    }
+
+    func testEveryPasswordHasItsOwnVariable() async throws {
+        app.elements = [UIElement(kind: .field, label: "現在", secure: true),
+                        UIElement(kind: .field, label: "新規", secure: true)]
+        _ = await run("launch", "--bundle", "com.x")
+        for (field, password) in [("現在", "old"), ("新規", "new"), ("新規", "again")] {
+            _ = await run("type", field, password)
+        }
+        _ = await run("save", "p.flow")
+        let flow = try read("p.flow")
+        for name in ["PASSWORD}", "PASSWORD_2}", "PASSWORD_3}"] {
+            XCTAssertTrue(flow.contains("${SIMPILOT_SECRET_" + name), flow)
+        }
+        cli.environment = ["SIMPILOT_SECRET_PASSWORD": "1", "SIMPILOT_SECRET_PASSWORD_2": "2",
+                           "SIMPILOT_SECRET_PASSWORD_3": "3"]
+        let replay = await run("run", "p.flow")
+        XCTAssertEqual(replay.status, 0, replay.text)
+        XCTAssertEqual(app.typed, ["old", "new", "again", "1", "2", "3"])
+    }
+
+    func testTargetsThatStartWithDashesReplay() async throws {
+        app.elements = [UIElement(kind: .button, label: "--verbose")]
+        _ = await run("launch", "--bundle", "com.x")
+        for command in [["expect", "--", "--verbose"], ["wait", "--", "--verbose"], ["tap", "--", "--verbose"],
+                        ["tap", "--if-present", "--", "--missing"], ["swipe", "--", "left", "--verbose"]] {
+            let output = await cli.run(command)
+            XCTAssertEqual(output.status, 0, output.text)
+        }
+        _ = await run("save", "d.flow")
+        let replay = await run("run", "d.flow")
+        XCTAssertEqual(replay.status, 0, replay.text)
+    }
+
+    func testSeveralMatchesAreSaidAsSuch() async {
+        app.elements = [UIElement(kind: .button, label: "Save"), UIElement(kind: .button, label: "Save")]
+        let output = await run("expect", "Save", "--disabled")
+        XCTAssertEqual(output.status, 1)
+        XCTAssertTrue(output.message.contains("matches several"), output.message)
+    }
+
+    func testTypingThePlaceholderIsNotAMistake() async {
+        app.elements = [UIElement(kind: .field, label: "Milk")]
+        app.emptied = true
+        let output = await run("type", "Milk", "Milk")
+        XCTAssertFalse(output.text.contains("warning"), output.text)
     }
 
     // MARK: The app's files
@@ -350,6 +443,18 @@ final class RunnerOwnershipTests: XCTestCase {
         XCTAssertNil(store.running(on: "A", seconds: 2))
         let answer = try RunnerConnection.send(["command": "ping", "nonce": "n"], port: listener.port, seconds: 2)
         XCTAssertFalse(String(decoding: answer, as: UTF8.self).contains("true"))
+    }
+
+    func testARunnerFromBeforeSecretsIsAskedToQuit() throws {
+        let asked = expectation(description: "quit")
+        let listener = try FakeListener { request in
+            if request["command"] as? String == "quit" { asked.fulfill() }
+            return [:]
+        }
+        try "\(listener.port)".write(to: file("A.port"), atomically: true, encoding: .utf8)
+        store.stop(on: "A")
+        wait(for: [asked], timeout: 5)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file("A.port").path))
     }
 
     func testStoppingKillsOnlyTheProcessItStarted() throws {

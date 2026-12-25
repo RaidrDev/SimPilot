@@ -154,7 +154,8 @@ extension AgentCLI {
             let command = ["xcodegen", "generate", "--quiet", "--spec", spec.path,
                            "--project", generated.path, "--project-root", directory.path]
             guard try await tools.run(command, in: directory, log: log) == 0 else {
-                throw UIError(message: "`xcodegen generate` failed. See \(log.path)")
+                throw UIError(message: "`xcodegen generate` failed on project.yml. If it is not what builds "
+                    + "this folder's app, pass --project or --workspace. See \(log.path)")
             }
             if let found = try XcodeContainer.find(in: generated) { return found }
         }

@@ -101,6 +101,8 @@ final class RunnerTests: XCTestCase {
             let ends = [CGPoint(x: number("x"), y: number("y")), CGPoint(x: number("middleX"), y: number("y"))]
             // Tapping a covered field would press whatever lies on it.
             if isFieldCovered(at: ends[1]) { return ["covered": true] }
+            // Held on to as itself: the form may move when the keyboard comes up.
+            let field = fields().first { $0.frame.contains(ends[1]) }
             // Tapping near the far end leaves the cursor after the last character. Some fields
             // only take focus where their text is, so the middle is tried next.
             point(number("x"), number("y")).tap()
@@ -111,9 +113,7 @@ final class RunnerTests: XCTestCase {
                 return ["error": "No keyboard came up: is that a text field?"]
             }
             // The keyboard may still belong to the field typed in before.
-            let focused = app.descendants(matching: .any)
-                .matching(NSPredicate(format: "hasKeyboardFocus == true")).allElementsBoundByIndex
-            if !focused.isEmpty, !focused.contains(where: { field in ends.contains { field.frame.contains($0) } }) {
+            if !hasFocus(field, tappedAt: ends) {
                 return ["error": "That field did not take the focus, so nothing was typed."]
             }
             app.typeText(text)
@@ -142,10 +142,37 @@ final class RunnerTests: XCTestCase {
         return !here.isEmpty && !here.contains(where: \.isHittable)
     }
 
-    private func isFieldCovered(at place: CGPoint) -> Bool {
+    private func fields() -> [XCUIElement] {
+        guard let app = front else { return [] }
+        return [app.textFields, app.secureTextFields, app.searchFields, app.textViews]
+            .flatMap(\.allElementsBoundByAccessibilityElement)
+    }
+
+    /// Whether the keyboard types into the field that was tapped. Both are read where they are
+    /// now; the points tapped only stand in when the field can't be found again.
+    private func hasFocus(_ field: XCUIElement?, tappedAt points: [CGPoint]) -> Bool {
         guard let app = front else { return false }
-        let here = [app.textFields, app.secureTextFields, app.searchFields, app.textViews]
-            .flatMap(\.allElementsBoundByIndex).filter { $0.frame.contains(place) }
+        let holders = app.descendants(matching: .any).matching(NSPredicate(format: "hasKeyboardFocus == true"))
+        let end = Date().addingTimeInterval(1)
+        repeat {
+            let focused = holders.allElementsBoundByIndex.map(\.frame)
+            // Nothing says it has the focus: there is nothing to go by.
+            if focused.isEmpty { return true }
+            if let field, field.exists {
+                let frame = field.frame
+                if focused.contains(where: {
+                    frame.contains(CGPoint(x: $0.midX, y: $0.midY)) || $0.contains(CGPoint(x: frame.midX, y: frame.midY))
+                }) { return true }
+            } else if focused.contains(where: { frame in points.contains { frame.contains($0) } }) {
+                return true
+            }
+            Thread.sleep(forTimeInterval: 0.1)
+        } while Date() < end
+        return false
+    }
+
+    private func isFieldCovered(at place: CGPoint) -> Bool {
+        let here = fields().filter { $0.frame.contains(place) }
         return !here.isEmpty && !here.contains(where: \.isHittable)
     }
 
