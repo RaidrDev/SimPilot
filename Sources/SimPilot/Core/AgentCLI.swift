@@ -5,13 +5,20 @@ struct AgentCLI: Sendable {
     let claims: ClaimService
     let owner: String
     let directory: URL
+    var ui: SimulatorUI?
     var pause: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
 
     private var service: SimulatorService { claims.service }
 
     struct Output: Equatable {
-        let json: String
+        /// What gets printed: JSON, or plain lines for the screen commands.
+        let text: String
         let status: Int32
+
+        var message: String {
+            let error = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any]
+            return error?["error"] as? String ?? text
+        }
     }
 
     struct UsageError: LocalizedError {
@@ -25,28 +32,51 @@ struct AgentCLI: Sendable {
 
     1. `simpilot claim` gives you your own simulator (creates and boots a temporary iPhone) and \
     prints its `udid`. Running it again returns the same one. Use that udid with xcodebuild.
-    2. Act on it: `simpilot install <App.app>`, `launch|relaunch|terminate --bundle <id>`, \
-    `open-url <url>`, `push <file.json> --bundle <id>`, `privacy grant|revoke|reset <service> --bundle <id>`, \
-    `ui --appearance dark --text-size max`, `status-bar clean|restore`, `screenshot <file.png>`, \
-    `defaults list|delete <key> --bundle <id>`.
-    3. Screenshots of every variant: `simpilot shots --bundle <id> --out <dir> \
-    --languages en-US,es-ES --appearances light,dark --sizes standard,max`.
-    4. `simpilot release` when you finish: it deletes the temporary simulator.
+    2. `simpilot install <App.app>`, then `simpilot launch --bundle <id>`, which prints the screen.
+    3. Drive it. No screenshots needed: each command prints only what changed.
+       `simpilot tap "Continue"`, `tap #identifier`, `tap @4`, `type #email "a@b.com"`, \
+    `scroll down`, `wait "Welcome"`, `look`.
+       If the app crashes, the command fails and prints the fatal error.
+       `simpilot logs` shows what the app itself logged.
+    4. Keep what you verified as a test: `simpilot save flows/signup.flow`, add `expect "…"` \
+    lines, and `simpilot run flows/signup.flow --report build/report` replays it without you.
+    5. Also: `open-url`, `push`, `privacy grant|revoke|reset`, `ui --appearance dark --text-size max`, \
+    `status-bar clean`, `screenshot <file.png>`, `shots` for every language and appearance.
+    6. `simpilot release` when you finish: it deletes the temporary simulator.
 
-    `simpilot list` shows who holds what. `simpilot help` lists every option. All output is JSON.
+    Give your own views `accessibilityIdentifier`s: they keep flows working in every language.
+    `simpilot help` lists every option.
     """
 
     static let help = """
     simpilot <command> [options]
 
+    Simulators
       list                                   Simulators and who holds them
       claim [--device <udid|name>] [--type "iPhone 17"] [--purpose <text>] [--no-boot]
       release [--device <udid|name>]         Yours, or the named one
       gc                                     Release abandoned claims
-      apps                                   User apps on your simulator
+
+    App
       install <App.app>
       launch | terminate | uninstall --bundle <id>
       relaunch --bundle <id> --lang <tag>
+      apps                                   User apps on your simulator
+
+    Screen (plain text answers)
+      look [--match <text>]                  What is on screen, one numbered line each
+      tap <target>                           Target: "Label", #identifier or @number
+      type <target> <text>                   Replaces the field's text
+      scroll up|down|left|right [--in <target>]
+      wait <target> [--gone] [--timeout <seconds>]
+      logs [--last 2m] [--match <text>]      What the app itself logged
+
+    Flows
+      save <file>                            The steps since the last launch
+      run <file> [--lang <tag>] [--report <dir>]
+                                             Lines are commands; also expect / expect-gone <target>
+
+    State and tools
       open-url <url>
       push <payload.json> --bundle <id>
       privacy grant|revoke|reset <service> --bundle <id>
@@ -64,20 +94,25 @@ struct AgentCLI: Sendable {
 
     func run(_ arguments: [String]) async -> Output {
         do {
-            let arguments = try Arguments(arguments)
+            let arguments = try CLIArguments(arguments)
             switch arguments.word(0) {
-            case nil, "help": return Output(json: Self.help, status: 0)
-            case "guide": return Output(json: Self.guide, status: 0)
-            default: return Output(json: Self.encode(try await execute(arguments)), status: 0)
+            case nil, "help": return Output(text: Self.help, status: 0)
+            case "guide": return Output(text: Self.guide, status: 0)
+            default:
+                let result = try await execute(arguments)
+                if let lines = result as? String { return Output(text: lines, status: 0) }
+                // A failed flow is an answer too, with a failing exit status.
+                let failed = (result as? [String: Any])?["passed"] as? Bool == false
+                return Output(text: Self.encode(result), status: failed ? 1 : 0)
             }
         } catch let error as UsageError {
-            return Output(json: Self.encode(["error": error.message]), status: 64)
+            return Output(text: Self.encode(["error": error.message]), status: 64)
         } catch {
-            return Output(json: Self.encode(["error": error.localizedDescription]), status: 1)
+            return Output(text: Self.encode(["error": error.localizedDescription]), status: 1)
         }
     }
 
-    private func execute(_ arguments: Arguments) async throws -> Any {
+    private func execute(_ arguments: CLIArguments) async throws -> Any {
         let command = arguments.word(0) ?? ""
         switch command {
         case "list":
@@ -102,6 +137,7 @@ struct AgentCLI: Sendable {
             let released = try await claims.release { claim in
                 if let udid { claim.udid == udid } else { claim.owner == me }
             }
+            released.forEach { SessionStore(registry: claims.registry).forget($0.udid) }
             return ["released": released.map(\.udid)]
         case "gc":
             return ["released": try await claims.collectGarbage().map(\.udid)]
@@ -110,19 +146,39 @@ struct AgentCLI: Sendable {
         }
     }
 
-    private func onDevice(_ command: String, _ arguments: Arguments) async throws -> Any {
+    private func onDevice(_ command: String, _ arguments: CLIArguments) async throws -> Any {
         // Checked before the device is looked up, so a typo never touches a claim.
-        let action = try parse(command, arguments)
+        let known = Self.screenCommands.contains(command) || command == "run" || command == "save"
+        let action = known ? nil : try parse(command, arguments)
         let device = try await claims.device(
             owner: owner, query: arguments["device"], force: arguments.flag("force"))
+        if command == "run" { return try await runFlow(arguments, on: device).result }
+        if command == "save" { return try saveFlow(arguments, on: device) }
+        guard let action else { return try await screenCommand(command, arguments, on: device) }
         var result = try await action(device)
+
+        switch command {
+        case "launch":
+            let bundle = try arguments.option("bundle")
+            return try await opened(bundle, on: device, step: ["launch", "--bundle", bundle])
+        case "relaunch":
+            let bundle = try arguments.option("bundle")
+            return try await opened(bundle, on: device, step: [
+                "relaunch", "--bundle", bundle, "--lang", try arguments.option("lang")])
+        case "terminate", "uninstall":
+            try closed(on: device)
+        case "open-url", "push", "privacy", "ui", "status-bar", "screenshot":
+            try record(arguments.original, on: device)
+        default:
+            break
+        }
         result["udid"] = device.udid
         return result
     }
 
     private typealias Action = @Sendable (SimDevice) async throws -> [String: Any]
 
-    private func parse(_ command: String, _ arguments: Arguments) throws -> Action {
+    private func parse(_ command: String, _ arguments: CLIArguments) throws -> Action {
         let service = service
         switch command {
         case "apps":
@@ -138,7 +194,10 @@ struct AgentCLI: Sendable {
             let bundle = try arguments.option("bundle")
             return { device in
                 switch command {
-                case "launch": try await service.launch(bundle, on: device.udid)
+                case "launch":
+                    // From the start every time, so a saved flow begins where it did.
+                    await service.terminate(bundle, on: device.udid)
+                    try await service.launch(bundle, on: device.udid)
                 case "terminate": try await service.stop(bundle, on: device.udid)
                 default: try await service.uninstall(bundle, on: device.udid)
                 }
@@ -209,7 +268,7 @@ struct AgentCLI: Sendable {
         }
     }
 
-    private func defaults(_ arguments: Arguments) throws -> Action {
+    private func defaults(_ arguments: CLIArguments) throws -> Action {
         let verb = try arguments.required(1, "list or delete")
         let key = verb == "delete" ? try arguments.required(2, "a key") : nil
         guard verb == "list" || verb == "delete" else { throw UsageError(message: "Use defaults list|delete.") }
@@ -231,7 +290,7 @@ struct AgentCLI: Sendable {
     }
 
     /// Every language × appearance × text size, with a clean status bar, then as it was before.
-    private func shots(_ arguments: Arguments) throws -> Action {
+    private func shots(_ arguments: CLIArguments) throws -> Action {
         let bundle = try arguments.option("bundle")
         let folder = url(try arguments.option("out"))
         let languages = try arguments.list("languages", default: "en-US,es-ES").map(Self.language)
@@ -278,7 +337,7 @@ struct AgentCLI: Sendable {
         }
     }
 
-    private func url(_ path: String) -> URL {
+    func url(_ path: String) -> URL {
         URL(fileURLWithPath: (path as NSString).expandingTildeInPath, relativeTo: directory).standardizedFileURL
     }
 
@@ -327,27 +386,38 @@ struct AgentCLI: Sendable {
 }
 
 /// Positional words, `--name value` options and `--name` flags.
-private struct Arguments {
-    private static let flags: Set<String> = ["force", "no-boot"]
+struct CLIArguments {
+    private static let flags: Set<String> = ["force", "no-boot", "gone"]
     private static let options: Set<String> = [
         "device", "type", "purpose", "bundle", "lang", "appearance", "text-size",
-        "out", "languages", "appearances", "sizes", "wait",
+        "out", "languages", "appearances", "sizes", "wait", "match", "in", "timeout", "report", "last",
     ]
     private var words: [String] = []
     private var values: [String: String] = [:]
+    /// As typed, without the words that only say where to run.
+    private(set) var original: [String] = []
 
     init(_ arguments: [String]) throws {
         var remaining = arguments[...]
         while let argument = remaining.popFirst() {
+            // After `--`, everything is a plain word: text to type may start with dashes.
+            if argument == "--" {
+                words += remaining
+                original += [argument] + remaining
+                break
+            }
             guard argument.hasPrefix("--") else {
                 words.append(argument)
+                original.append(argument)
                 continue
             }
             let name = String(argument.dropFirst(2))
             if Self.flags.contains(name) {
                 values[name] = ""
+                if name != "force" { original.append(argument) }
             } else if Self.options.contains(name), let value = remaining.popFirst(), !value.hasPrefix("--") {
                 values[name] = value
+                if name != "device" { original += [argument, value] }
             } else {
                 throw AgentCLI.UsageError(message: Self.options.contains(name)
                     ? "\(argument) needs a value." : "Unknown option \(argument).")

@@ -56,7 +56,7 @@ final class AgentTests: XCTestCase {
     }
 
     private func json(_ output: AgentCLI.Output) throws -> [String: Any] {
-        try XCTUnwrap(JSONSerialization.jsonObject(with: Data(output.json.utf8)) as? [String: Any], output.json)
+        try XCTUnwrap(JSONSerialization.jsonObject(with: Data(output.text.utf8)) as? [String: Any], output.text)
     }
 
     private var destructive: [[String]] {
@@ -154,7 +154,7 @@ final class AgentTests: XCTestCase {
                 let cli = cli(owner)
                 group.addTask {
                     let output = await cli.run(["claim", "--no-boot"])
-                    let value = try? JSONSerialization.jsonObject(with: Data(output.json.utf8)) as? [String: Any]
+                    let value = try? JSONSerialization.jsonObject(with: Data(output.text.utf8)) as? [String: Any]
                     return value?["udid"] as? String
                 }
             }

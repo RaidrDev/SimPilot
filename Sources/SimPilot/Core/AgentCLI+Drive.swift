@@ -1,0 +1,253 @@
+import Foundation
+
+/// Seeing and driving the screen, and the flows made out of it.
+extension AgentCLI {
+    static let screenCommands: Set<String> = ["look", "tap", "type", "scroll", "wait", "logs"]
+
+    private var sessions: SessionStore { SessionStore(registry: claims.registry) }
+    private var service: SimulatorService { claims.service }
+
+    private func driver() throws -> UIDriver {
+        guard let ui else { throw UIError(message: "This build cannot read the screen.") }
+        var driver = UIDriver(ui: ui)
+        driver.pause = pause
+        return driver
+    }
+
+    /// Answers with plain lines: they cost an agent far fewer tokens than JSON.
+    func screenCommand(_ command: String, _ arguments: CLIArguments, on device: SimDevice) async throws -> String {
+        var session = sessions.load(device.udid)
+        if command == "logs" { return try await logs(of: session, arguments, on: device) }
+        let driver = try driver()
+        let output: [String]
+        var step: [String]?
+
+        switch command {
+        case "look":
+            let elements = try await driver.settled(device)
+            let match = arguments["match"]
+            output = UIDriver.rows(elements).filter { row in
+                match.map { row.localizedCaseInsensitiveContains($0) } ?? true
+            }
+            session.seen = elements
+        case "wait":
+            let target = try arguments.required(1, "what to wait for")
+            guard let seconds = Double(arguments["timeout"] ?? "10"), (0...120).contains(seconds) else {
+                throw UsageError(message: "--timeout takes seconds, from 0 to 120.")
+            }
+            let gone = arguments.flag("gone")
+            let elements = try await driver.wait(for: target, gone: gone, on: device, seconds: seconds)
+            output = UIDriver.changes(from: session.seen, to: elements)
+            session.seen = elements
+            step = ["wait", target] + (gone ? ["--gone"] : [])
+        default:
+            let before = try await driver.ui.screen(of: device)
+            switch command {
+            case "tap":
+                let index = try UIDriver.resolve(
+                    try arguments.required(1, "what to tap"), in: before.elements, seen: session.seen)
+                step = ["tap", Self.selector(index, in: before.elements)]
+                try before.press(index)
+            case "type":
+                let index = try UIDriver.resolve(
+                    try arguments.required(1, "the field"), in: before.elements, seen: session.seen)
+                let text = try arguments.required(2, "the text")
+                step = ["type", Self.selector(index, in: before.elements), text]
+                try before.setText(text, at: index)
+            default:
+                let name = try arguments.required(1, "up, down, left or right")
+                guard let direction = ScrollDirection(rawValue: name) else {
+                    throw UsageError(message: "Scroll up, down, left or right.")
+                }
+                let index = try arguments["in"].map {
+                    try UIDriver.resolve($0, in: before.elements, seen: session.seen)
+                }
+                try before.scroll(direction, at: index)
+                step = ["scroll", name] + (index.map { ["--in", Self.selector($0, in: before.elements)] } ?? [])
+            }
+            try await pause(.milliseconds(300))
+            let after = try await driver.settled(device)
+            try await checkAlive(session, on: device)
+            output = UIDriver.changes(from: before.elements, to: after)
+            session.seen = after
+        }
+        if let step { session.steps.append(step) }
+        try sessions.save(session, for: device.udid)
+        return output.joined(separator: "\n")
+    }
+
+    /// The steadiest way to name an element again: its identifier, else its label.
+    static func selector(_ index: Int, in elements: [UIElement]) -> String {
+        let element = elements[index]
+        let identified = "#" + element.identifier
+        if !element.identifier.isEmpty, (try? UIDriver.resolve(identified, in: elements, seen: [])) == index {
+            return identified
+        }
+        if !element.label.isEmpty, (try? UIDriver.resolve(element.label, in: elements, seen: [])) == index {
+            return element.label
+        }
+        return "@\(index + 1)"
+    }
+
+    /// Starts a new session on the app, and returns its first screen when it can be read.
+    func opened(_ bundle: String, on device: SimDevice, step: [String]) async throws -> String {
+        var session = Session(app: bundle, process: try await processName(of: bundle, on: device))
+        session.steps = [step]
+        guard let ui else {
+            try sessions.save(session, for: device.udid)
+            return "launched \(bundle)"
+        }
+        var driver = UIDriver(ui: ui)
+        driver.pause = pause
+        let screen: String
+        do {
+            try await pause(.milliseconds(800))
+            session.seen = try await driver.settled(device)
+            screen = UIDriver.rows(session.seen).joined(separator: "\n")
+        } catch let error as UIError {
+            // The app did start; only reading it failed.
+            screen = "(screen not readable: \(error.message))"
+        }
+        try sessions.save(session, for: device.udid)
+        try await checkAlive(session, on: device)
+        return "launched \(bundle)\n\(screen)"
+    }
+
+    func closed(on device: SimDevice) throws {
+        var session = sessions.load(device.udid)
+        session.app = nil
+        try sessions.save(session, for: device.udid)
+    }
+
+    func record(_ step: [String], on device: SimDevice) throws {
+        var session = sessions.load(device.udid)
+        session.steps.append(step)
+        try sessions.save(session, for: device.udid)
+    }
+
+    private func processName(of bundle: String, on device: SimDevice) async throws -> String {
+        let fallback = bundle.components(separatedBy: ".").last ?? bundle
+        guard let data = try? await service.simctl.run(["get_app_container", device.udid, bundle, "app"]) else {
+            return fallback
+        }
+        let path = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        let info = NSDictionary(contentsOfFile: path + "/Info.plist")
+        return info?["CFBundleExecutable"] as? String ?? fallback
+    }
+
+    /// Fails with the reason when the app being driven is no longer running.
+    private func checkAlive(_ session: Session, on device: SimDevice) async throws {
+        guard let app = session.app else { return }
+        let list = try await service.simctl.run(["spawn", device.udid, "launchctl", "list"])
+        let running = String(decoding: list, as: UTF8.self).split(separator: "\n").contains {
+            // A dead job can linger with `-` where the process number goes.
+            $0.first?.isNumber == true && $0.contains("UIKitApplication:\(app)[")
+        }
+        guard !running else { return }
+        var lines: [String] = []
+        for attempt in 0..<3 where lines.isEmpty {
+            if attempt > 0 { try await pause(.seconds(1)) }
+            lines = try await logLines(of: session.process ?? "", last: "1m", match: nil, on: device)
+        }
+        throw UIError(message: (["\(app) is not running any more: it crashed or was closed. "
+            + "Crash reports: ~/Library/Logs/DiagnosticReports/\(session.process ?? "")-*.ips"]
+            + lines.suffix(8)).joined(separator: "\n"))
+    }
+
+    private func logs(of session: Session, _ arguments: CLIArguments, on device: SimDevice) async throws -> String {
+        guard let process = session.process else {
+            throw UIError(message: "Launch an app with `simpilot launch` first.")
+        }
+        let last = arguments["last"] ?? "2m"
+        guard last.range(of: "^[0-9]+[smh]$", options: .regularExpression) != nil else {
+            throw UsageError(message: "--last takes a time such as 30s, 5m or 1h.")
+        }
+        let lines = try await logLines(of: process, last: last, match: arguments["match"], on: device)
+        return lines.isEmpty ? "(no log messages)" : lines.suffix(60).joined(separator: "\n")
+    }
+
+    /// What the app itself logged, without the system frameworks' chatter.
+    private func logLines(of process: String, last: String, match: String?, on device: SimDevice) async throws -> [String] {
+        let name = process.filter { $0 != "\"" && $0 != "\\" }
+        let predicate = "process == \"\(name)\" AND (senderImagePath CONTAINS \"/\(name).app/\" "
+            + "OR eventMessage CONTAINS[c] \"fatal error\" OR eventMessage CONTAINS \"uncaught exception\")"
+        let data = try await service.simctl.run(
+            ["spawn", device.udid, "log", "show", "--last", last, "--style", "compact", "--predicate", predicate])
+        return String(decoding: data, as: UTF8.self).split(separator: "\n")
+            .filter { $0.first?.isNumber == true }
+            .filter { line in match.map { line.localizedCaseInsensitiveContains($0) } ?? true }
+            // Drops the date; keeps the time and the message.
+            .map { String($0.dropFirst(11).prefix(300)) }
+    }
+
+    // MARK: Flows
+
+    func saveFlow(_ arguments: CLIArguments, on device: SimDevice) throws -> [String: Any] {
+        let file = url(try arguments.required(1, "the flow file to write"))
+        let steps = sessions.load(device.udid).steps
+        guard !steps.isEmpty else { throw UIError(message: "Nothing to save: `launch` an app and drive it first.") }
+        let text = "# SimPilot flow. Replay with: simpilot run \(file.lastPathComponent)\n"
+            + steps.map(FlowFile.line).joined(separator: "\n") + "\n"
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try text.write(to: file, atomically: true, encoding: .utf8)
+        return ["file": file.path, "steps": steps.count]
+    }
+
+    /// Runs each line as a command, stopping at the first that fails.
+    func runFlow(_ arguments: CLIArguments, on device: SimDevice) async throws -> (result: [String: Any], passed: Bool) {
+        let file = url(try arguments.required(1, "a flow file"))
+        let steps = try FlowFile.steps(String(contentsOf: file, encoding: .utf8))
+        guard !steps.isEmpty else { throw UsageError(message: "\(file.lastPathComponent) has no steps.") }
+        let language = arguments["lang"]
+        let report = arguments["report"].map(url)
+        if let report { try FileManager.default.createDirectory(at: report, withIntermediateDirectories: true) }
+
+        var rows: [String] = []
+        var failure: [String: Any]?
+        for (position, step) in steps.enumerated() {
+            var words = step.words
+            switch words.first {
+            case "expect": words = ["wait"] + words.dropFirst() + ["--timeout", "5"]
+            case "expect-gone": words = ["wait"] + words.dropFirst() + ["--gone", "--timeout", "5"]
+            case "launch", "relaunch":
+                if let language {
+                    if let at = words.firstIndex(of: "--lang"), words.indices.contains(at + 1) {
+                        words[at + 1] = language
+                    } else {
+                        words += ["--lang", language]
+                    }
+                    words[0] = "relaunch"
+                }
+            case "claim", "release", "gc", "run", "save", "shots", "uninstall":
+                throw UsageError(message: "A flow can't use “\(words[0])” (line \(step.number)).")
+            default: break
+            }
+            let output = await run(words + ["--device", device.udid] + (arguments.flag("force") ? ["--force"] : []))
+            var row = "\(position + 1). \(output.status == 0 ? "✅" : "❌") `\(FlowFile.line(step.words))`"
+            if let report {
+                let image = "step-\(position + 1).png"
+                if (try? await service.screenshot(of: device.udid, to: report.appendingPathComponent(image))) != nil {
+                    row += "\n\n   <img src=\"\(image)\" width=\"220\">\n"
+                }
+            }
+            if output.status != 0 {
+                row += "\n\n```\n\(output.message)\n```"
+                failure = ["line": step.number, "step": FlowFile.line(step.words), "error": output.message]
+                rows.append(row)
+                break
+            }
+            rows.append(row)
+        }
+        var result: [String: Any] = ["passed": failure == nil, "steps": steps.count, "ran": rows.count]
+        result["failed"] = failure
+        if let report {
+            let title = "# \(file.lastPathComponent): \(failure == nil ? "passed" : "failed")"
+            let header = "\(title)\n\n\(device.name), \(device.runtimeName)" + (language.map { ", \($0)" } ?? "")
+            let markdown = report.appendingPathComponent("report.md")
+            try (header + "\n\n" + rows.joined(separator: "\n") + "\n")
+                .write(to: markdown, atomically: true, encoding: .utf8)
+            result["report"] = markdown.path
+        }
+        return (result, failure == nil)
+    }
+}
