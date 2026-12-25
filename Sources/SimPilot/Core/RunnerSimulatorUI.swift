@@ -245,7 +245,7 @@ struct RunnerStore: Sendable {
         // xcodebuild takes minutes to notice on its own, more so once the simulator is deleted.
         let end = Process()
         end.executableURL = URL(fileURLWithPath: "/usr/bin/pkill")
-        end.arguments = ["-f", "test-without-building .*-destination id=\(udid)"]
+        end.arguments = ["-KILL", "-f", "test-without-building .*-destination id=\(udid)"]
         if (try? end.run()) != nil { end.waitUntilExit() }
         for kind in ["port", "log", "lock"] {
             try? FileManager.default.removeItem(at: directory.appendingPathComponent("\(udid).\(kind)"))
