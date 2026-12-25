@@ -24,6 +24,9 @@ or open it on its own, for instance to boot a simulator.
 - **Deep links and push:** saved per app, run with one click.
 - **Display:** light or dark, and Dynamic Type at Standard, Large or the largest accessibility size.
 - **Disk:** see what each simulator takes up and delete the unavailable or shut down ones.
+- **Permissions:** grant, revoke or reset photos, location, contacts and the rest.
+- **Who is using what:** the menu shows which worktree or agent holds each simulator, and
+  cleans up the ones left behind.
 
 Destructive actions ask first. In English and Spanish. Requires macOS 14 or later and Xcode with
 an iOS Simulator runtime.
@@ -32,6 +35,30 @@ Following the Simulator window needs no permission. Telling several booted simul
 does: allow SimPilot in **System Settings → Privacy & Security → Accessibility**, which it uses
 only to read Simulator's window title, position and minimized state. A build signed ad hoc (the
 default here) loses that permission every time you rebuild.
+
+## For agents: `simpilot`
+
+Several agents on one Mac end up acting on each other's simulators. `simpilot` gives each one
+its own, and answers in JSON.
+
+```sh
+simpilot claim                        # a temporary iPhone for this git worktree
+simpilot install build/MyApp.app
+simpilot relaunch --bundle com.example.app --lang es-ES
+simpilot shots --bundle com.example.app --out shots --languages en-US,es-ES --sizes standard,max
+simpilot release                      # deletes the temporary iPhone
+```
+
+Install it from the menu bar item (**Install “simpilot” Command**, to `~/.local/bin`), then paste
+**Copy Instructions for Agents** (or `simpilot guide`) into your `CLAUDE.md` or `AGENTS.md`.
+`simpilot help` lists every command.
+
+- The owner of a claim is the git worktree the command runs in, or `SIMPILOT_OWNER`.
+- A claim is abandoned once its worktree is gone or it has been idle for four hours;
+  `simpilot gc` releases those.
+- SimPilot only ever deletes simulators it created (named `SimPilot …`).
+- Claims are advisory. They stop other `simpilot` commands, not a script calling `simctl` itself.
+- Camera can't be granted: `simctl` has no such permission.
 
 ## Build
 

@@ -21,6 +21,16 @@
         }
       }
     },
+    "%@ — yours" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ — tuyo"
+          }
+        }
+      }
+    },
     "%@, %@. Its apps and data are lost for good." : {
       "localizations" : {
         "es" : {
@@ -60,6 +70,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Añadir push"
+          }
+        }
+      }
+    },
+    "All" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Todos"
           }
         }
       }
@@ -154,6 +174,16 @@
         }
       }
     },
+    "Calendar" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Calendario"
+          }
+        }
+      }
+    },
     "Cancel" : {
       "localizations" : {
         "es" : {
@@ -184,12 +214,52 @@
         }
       }
     },
+    "Clean Up" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Limpiar"
+          }
+        }
+      }
+    },
+    "Clean Up Abandoned (%lld)…" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Limpiar abandonados (%lld)…"
+          }
+        }
+      }
+    },
     "Clean for Screenshots" : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Limpia para capturas"
+          }
+        }
+      }
+    },
+    "Clean up abandoned simulators?" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Limpiar los simuladores abandonados?"
+          }
+        }
+      }
+    },
+    "Cleaned up." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Limpieza hecha."
           }
         }
       }
@@ -204,12 +274,42 @@
         }
       }
     },
+    "Contacts" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Contactos"
+          }
+        }
+      }
+    },
+    "Contacts (Limited)" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Contactos (limitado)"
+          }
+        }
+      }
+    },
     "Copy" : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Copiar"
+          }
+        }
+      }
+    },
+    "Copy Instructions for Agents" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copiar instrucciones para agentes"
           }
         }
       }
@@ -300,6 +400,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Borrar simulador…"
+          }
+        }
+      }
+    },
+    "Delete Temporary Simulator…" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Borrar simulador temporal…"
           }
         }
       }
@@ -414,12 +524,52 @@
         }
       }
     },
+    "Grant" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conceder"
+          }
+        }
+      }
+    },
     "Import .simpilot.json…" : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Importar .simpilot.json…"
+          }
+        }
+      }
+    },
+    "In use by %@" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En uso por %@"
+          }
+        }
+      }
+    },
+    "Install “simpilot” Command" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Instalar el comando «simpilot»"
+          }
+        }
+      }
+    },
+    "Installed as %@." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Instalado en %@."
           }
         }
       }
@@ -484,12 +634,62 @@
         }
       }
     },
+    "Location" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ubicación"
+          }
+        }
+      }
+    },
+    "Location (Always)" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ubicación (siempre)"
+          }
+        }
+      }
+    },
+    "Media Library" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Biblioteca multimedia"
+          }
+        }
+      }
+    },
+    "Microphone" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Micrófono"
+          }
+        }
+      }
+    },
     "More" : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Más"
+          }
+        }
+      }
+    },
+    "Motion" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Movimiento"
           }
         }
       }
@@ -530,6 +730,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "No hay apps de usuario"
+          }
+        }
+      }
+    },
+    "Nothing running" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nada en marcha"
           }
         }
       }
@@ -590,6 +800,46 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "PNG…"
+          }
+        }
+      }
+    },
+    "Permission updated." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permiso actualizado."
+          }
+        }
+      }
+    },
+    "Permissions" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permisos"
+          }
+        }
+      }
+    },
+    "Photos" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fotos"
+          }
+        }
+      }
+    },
+    "Photos (Add Only)" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fotos (solo añadir)"
           }
         }
       }
@@ -694,12 +944,52 @@
         }
       }
     },
+    "Release Claim" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Liberar reserva"
+          }
+        }
+      }
+    },
+    "Released." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Liberado."
+          }
+        }
+      }
+    },
+    "Releases what %@ left behind and deletes the temporary ones." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Libera lo que %@ dejó sin cerrar y borra los temporales."
+          }
+        }
+      }
+    },
     "Reload" : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Recargar"
+          }
+        }
+      }
+    },
+    "Reminders" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recordatorios"
           }
         }
       }
@@ -774,6 +1064,16 @@
         }
       }
     },
+    "Reset Permissions" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restablecer permisos"
+          }
+        }
+      }
+    },
     "Reset the keychain?" : {
       "localizations" : {
         "es" : {
@@ -790,6 +1090,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Restaurar"
+          }
+        }
+      }
+    },
+    "Revoke" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Revocar"
           }
         }
       }
@@ -907,12 +1217,32 @@
     "SimPilot" : {
       "shouldTranslate" : false
     },
+    "SimPilot created it for %@. Its apps and data are lost for good." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SimPilot lo creó para %@. Sus apps y datos se pierden para siempre."
+          }
+        }
+      }
+    },
     "Simulators" : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Simuladores"
+          }
+        }
+      }
+    },
+    "Siri" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Siri"
           }
         }
       }

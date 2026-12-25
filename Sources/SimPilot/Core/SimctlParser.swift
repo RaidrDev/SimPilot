@@ -32,6 +32,32 @@ enum SimctlParser {
         }
     }
 
+    struct Runtime {
+        struct DeviceType: Decodable {
+            let name: String
+            let identifier: String
+        }
+        let identifier: String
+        let deviceTypes: [DeviceType]
+    }
+
+    /// The usable iOS runtimes in `simctl list -j runtimes`, newest first.
+    static func runtimes(from data: Data) throws -> [Runtime] {
+        struct List: Decodable {
+            struct Entry: Decodable {
+                let identifier: String
+                let version: String
+                let isAvailable: Bool?
+                let supportedDeviceTypes: [Runtime.DeviceType]?
+            }
+            let runtimes: [Entry]
+        }
+        return try JSONDecoder().decode(List.self, from: data).runtimes
+            .filter { $0.isAvailable == true && $0.identifier.contains("SimRuntime.iOS-") }
+            .sorted { $0.version.compare($1.version, options: .numeric) == .orderedDescending }
+            .map { Runtime(identifier: $0.identifier, deviceTypes: $0.supportedDeviceTypes ?? []) }
+    }
+
     /// Parses `simctl listapps` (an old-style property list) keeping only user-installed apps.
     static func userApps(from data: Data) throws -> [SimApp] {
         let plist = try PropertyListSerialization.propertyList(from: data, format: nil)

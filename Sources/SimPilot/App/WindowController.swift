@@ -48,6 +48,29 @@ final class WindowController: NSObject, NSWindowDelegate {
     }
 
     /// Shows the system prompt that leads to Privacy & Security → Accessibility.
+    func installCommandLineTool() {
+        let tool = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/simpilot")
+        do {
+            try CommandLineTool.install(tool, at: Self.commandLineLink)
+            model.notice = Notice(text: String(localized: "Installed as \(Self.commandLineLink.path)."))
+        } catch {
+            model.notice = Notice(text: error.localizedDescription, isError: true)
+        }
+        openSideWindow()
+    }
+
+    /// The text to paste into a CLAUDE.md or AGENTS.md.
+    func copyAgentInstructions() {
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(
+            AgentCLI.guide + "\n\nIf `simpilot` is not on the PATH, it is at \(Self.commandLineLink.path).\n",
+            forType: .string)
+    }
+
+    private static let commandLineLink = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent(".local/bin/simpilot")
+
     func requestWindowTitleAccess() {
         _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
     }

@@ -87,6 +87,12 @@ private struct DeviceCard: View {
 
     var body: some View {
         Card(padding: 8) {
+            if let claim = model.selectedUDID.flatMap({ model.claim(on: $0) }) {
+                Label("In use by \(claim.ownerLabel)", systemImage: "person.fill")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .lineLimit(1)
+            }
             HStack(spacing: 8) {
                 Menu {
                     let booted = model.iosDevices.filter(\.isBooted)

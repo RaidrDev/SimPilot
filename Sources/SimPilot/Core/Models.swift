@@ -34,6 +34,22 @@ struct SimApp: Identifiable, Hashable, Sendable {
     var id: String { bundleIdentifier }
 }
 
+/// The services `simctl privacy` can set.
+enum PrivacyService: String, CaseIterable, Sendable {
+    case all, calendar, contacts
+    case contactsLimited = "contacts-limited"
+    case location
+    case locationAlways = "location-always"
+    case photos
+    case photosAdd = "photos-add"
+    case mediaLibrary = "media-library"
+    case microphone, motion, reminders, siri
+}
+
+enum PrivacyAction: String, CaseIterable, Sendable {
+    case grant, revoke, reset
+}
+
 enum Appearance: String, CaseIterable, Sendable {
     case light, dark
 }

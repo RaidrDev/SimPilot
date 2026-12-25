@@ -45,12 +45,16 @@ final class AppModel {
     var confirmation: Confirmation?
     private(set) var presetStore: PresetStore
 
+    private(set) var claims: [Claim] = []
+
     let service: SimulatorService
+    private let claimService: ClaimService?
     private let defaultsStore: UserDefaultsStore
     private let platform: Platform
 
-    init(simctl: SimctlExecuting, presetStore: PresetStore, platform: Platform) {
+    init(simctl: SimctlExecuting, presetStore: PresetStore, platform: Platform, registry: ClaimRegistry? = nil) {
         service = SimulatorService(simctl: simctl)
+        claimService = registry.map { ClaimService(service: SimulatorService(simctl: simctl), registry: $0) }
         defaultsStore = UserDefaultsStore(simctl: simctl)
         self.presetStore = presetStore
         self.platform = platform
@@ -96,6 +100,7 @@ final class AppModel {
 
     private func reload() async throws {
         devices = try await service.devices()
+        claims = try claimService?.registry.claims() ?? []
         let booted = iosDevices.filter(\.isBooted)
         let justBooted = booted.filter { !bootedUDIDs.contains($0.udid) }
         let wentAway = selectedUDID.map { bootedUDIDs.contains($0) && bootedDevice == nil } ?? false
@@ -130,6 +135,46 @@ final class AppModel {
         self.contentSize = contentSize
         if !apps.contains(where: { $0.bundleIdentifier == selectedBundleIdentifier }) {
             selectApp(apps.first?.bundleIdentifier)
+        }
+    }
+
+    // MARK: Claims
+
+    func claim(on udid: String) -> Claim? { claims.first { $0.udid == udid } }
+
+    var staleClaims: [Claim] { claims.filter { $0.isStale(now: Date()) } }
+
+    /// Releasing a temporary simulator deletes it, so that one asks first.
+    func requestRelease(_ claim: Claim) async {
+        guard claim.temporary else { return await release(claim) }
+        let name = devices.first { $0.udid == claim.udid }?.name ?? claim.udid
+        confirmation = Confirmation(
+            title: String(localized: "Delete \(name)?"),
+            message: String(localized: "SimPilot created it for \(claim.ownerLabel). Its apps and data are lost for good."),
+            button: String(localized: "Delete")
+        ) { [self] in await release(claim) }
+    }
+
+    private func release(_ claim: Claim) async {
+        await perform(String(localized: "Released.")) {
+            try await claimService?.release { $0.udid == claim.udid }
+            try await reload()
+        }
+    }
+
+    func requestCleanUp() {
+        let stale = staleClaims
+        guard !stale.isEmpty else { return }
+        let owners = stale.map(\.ownerLabel).joined(separator: ", ")
+        confirmation = Confirmation(
+            title: String(localized: "Clean up abandoned simulators?"),
+            message: String(localized: "Releases what \(owners) left behind and deletes the temporary ones."),
+            button: String(localized: "Clean Up")
+        ) { [self] in
+            await perform(String(localized: "Cleaned up.")) {
+                try await claimService?.collectGarbage()
+                try await reload()
+            }
         }
     }
 
@@ -209,6 +254,12 @@ final class AppModel {
 
     func terminate() async {
         await onApp { udid, app in try await service.stop(app, on: udid) }
+    }
+
+    func privacy(_ action: PrivacyAction, _ kind: PrivacyService) async {
+        await onApp(String(localized: "Permission updated.")) { udid, app in
+            try await service.privacy(action, kind, of: app, on: udid)
+        }
     }
 
     func cleanStatusBar() async {

@@ -23,6 +23,36 @@ struct SimulatorService: Sendable {
         try await simctl.run(["shutdown", udid])
     }
 
+    /// Creates an iPhone on the newest iOS runtime; `deviceType` picks another model by name.
+    func create(name: String, deviceType: String?) async throws -> SimDevice {
+        let runtimes = try SimctlParser.runtimes(from: await simctl.run(["list", "-j", "runtimes"]))
+        guard let runtime = runtimes.first else {
+            throw ClaimError(message: "No iOS Simulator runtime is installed.")
+        }
+        let type = if let deviceType {
+            runtime.deviceTypes.first { $0.name.caseInsensitiveCompare(deviceType) == .orderedSame }
+        } else {
+            runtime.deviceTypes.first { $0.name.hasPrefix("iPhone") }
+        }
+        guard let type else {
+            throw ClaimError(message: "No device type called “\(deviceType ?? "iPhone")” for \(runtime.identifier).")
+        }
+        let udid = try await text(["create", name, type.identifier, runtime.identifier])
+        return SimDevice(udid: udid, name: name, runtimeIdentifier: runtime.identifier,
+                         state: "Shutdown", isAvailable: true, diskSize: 0)
+    }
+
+    func install(_ appBundle: URL, on udid: String) async throws {
+        try await simctl.run(["install", udid, appBundle.path])
+    }
+
+    /// Some changes terminate the app.
+    func privacy(
+        _ action: PrivacyAction, _ service: PrivacyService, of bundleIdentifier: String, on udid: String
+    ) async throws {
+        try await simctl.run(["privacy", udid, action.rawValue, service.rawValue, bundleIdentifier])
+    }
+
     // MARK: QA
 
     func appearance(of udid: String) async throws -> Appearance? {

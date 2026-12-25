@@ -18,7 +18,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let model = AppModel(
         simctl: ProcessSimctlExecutor(),
         presetStore: PresetStore(file: PresetStore.defaultFile),
-        platform: .mac)
+        platform: .mac,
+        registry: .standard())
     lazy var windows = WindowController(model: model)
 
     func applicationDidFinishLaunching(_ notification: Notification) {

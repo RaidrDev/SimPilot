@@ -27,6 +27,13 @@ targets:
         CFBundleDisplayName: SimPilot
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+    dependencies:
+      - target: SimPilotCLI
+        embed: true
+        codeSign: true
+        copy:
+          destination: wrapper
+          subpath: Contents/Helpers
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.raidr.simpilot
@@ -34,6 +41,20 @@ targets:
         MARKETING_VERSION: "0.1.0"
         CURRENT_PROJECT_VERSION: "1"
         SWIFT_EMIT_LOC_STRINGS: YES
+
+  # The `simpilot` command agents use, shipped inside the app.
+  SimPilotCLI:
+    type: tool
+    platform: macOS
+    sources:
+      - path: Sources/CLI
+      - path: Sources/SimPilot/Core
+    settings:
+      base:
+        PRODUCT_NAME: simpilot
+        PRODUCT_MODULE_NAME: SimPilotCLI
+        PRODUCT_BUNDLE_IDENTIFIER: dev.raidr.simpilot.cli
+        SKIP_INSTALL: YES
 
   # Compiles the core sources directly instead of being hosted in the app, so running the
   # tests never launches SimPilot and never reaches the Mac's real simulators.

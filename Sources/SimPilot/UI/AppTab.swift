@@ -106,6 +106,7 @@ private struct QuickActionsView: View {
     let windows: WindowController?
     @State private var language = "es-ES"
     @State private var customLanguage = ""
+    @State private var permission = PrivacyService.all
 
     var body: some View {
         Card {
@@ -132,6 +133,17 @@ private struct QuickActionsView: View {
                     .textFieldStyle(.roundedBorder)
                     .onSubmit(relaunch)
             }
+            Header("Permissions")
+            Picker("Permissions", selection: $permission) {
+                ForEach(PrivacyService.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+            .labelsHidden()
+            HStack {
+                Button("Grant") { Task { await model.privacy(.grant, permission) } }
+                Button("Revoke") { Task { await model.privacy(.revoke, permission) } }
+                Button("Reset") { Task { await model.privacy(.reset, permission) } }
+            }
+            .buttonStyle(TileButtonStyle())
             Header("Lifecycle")
             HStack {
                 Button("Launch") { Task { await model.launch() } }
@@ -151,6 +163,26 @@ private struct QuickActionsView: View {
 
     private func relaunch() {
         if let chosen { Task { await model.relaunch(language: chosen) } }
+    }
+}
+
+private extension PrivacyService {
+    var title: LocalizedStringKey {
+        switch self {
+        case .all: "All"
+        case .calendar: "Calendar"
+        case .contacts: "Contacts"
+        case .contactsLimited: "Contacts (Limited)"
+        case .location: "Location"
+        case .locationAlways: "Location (Always)"
+        case .photos: "Photos"
+        case .photosAdd: "Photos (Add Only)"
+        case .mediaLibrary: "Media Library"
+        case .microphone: "Microphone"
+        case .motion: "Motion"
+        case .reminders: "Reminders"
+        case .siri: "Siri"
+        }
     }
 }
 
