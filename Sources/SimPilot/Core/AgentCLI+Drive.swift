@@ -2,7 +2,7 @@ import Foundation
 
 /// Seeing and driving the screen, and the flows made out of it.
 extension AgentCLI {
-    static let screenCommands: Set<String> = ["look", "tap", "type", "submit", "scroll", "wait", "logs"]
+    static let screenCommands: Set<String> = ["look", "tap", "type", "submit", "scroll", "swipe", "wait", "logs"]
 
     private var sessions: SessionStore { SessionStore(registry: claims.registry) }
     private var service: SimulatorService { claims.service }
@@ -90,6 +90,16 @@ extension AgentCLI {
                     _ = try await driver.settled(device)
                     try await driver.ui.screen(of: device).submit()
                 }
+            case "swipe":
+                // Named after the finger; scrolling is named after where the content goes.
+                let fingers: [String: ScrollDirection] = ["left": .right, "right": .left, "up": .down, "down": .up]
+                let name = try arguments.required(1, "up, down, left or right")
+                guard let direction = fingers[name] else { throw UsageError(message: "Swipe up, down, left or right.") }
+                let found: Int
+                (before, found) = try await driver.find(
+                    try arguments.required(2, "what to swipe"), on: device, seen: session.seen)
+                step = ["swipe", name, Self.selector(found, in: before.elements)]
+                try before.scroll(direction, at: found)
             case "submit":
                 before = try await driver.ui.screen(of: device)
                 step = ["submit"]

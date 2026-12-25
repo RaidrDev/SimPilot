@@ -67,8 +67,8 @@ $ simpilot type "#email" "a@b.com"
 + @3 button "Continue" #continue
 ```
 
-After an action only the differences are printed. There is also `type --submit`, `scroll` and
-`wait`. If the app crashes, the command fails and prints the fatal error.
+After an action only the differences are printed. There is also `type --submit`, `scroll`,
+`swipe` and `wait`. If the app crashes, the command fails and prints the fatal error.
 
 This works through a small runner, an XCUITest that runs **inside** the simulator. It doesn't
 use the Simulator window, the pointer or any Mac permission, so you can keep working and several

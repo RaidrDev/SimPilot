@@ -27,7 +27,9 @@ private final class FakeApp: SimulatorUI, @unchecked Sendable {
         }
 
         func setText(_ text: String, at index: Int) throws { app.elements[index].value = text }
-        func scroll(_ direction: ScrollDirection, at index: Int?) throws {}
+        func scroll(_ direction: ScrollDirection, at index: Int?) throws {
+            if let index { app.presses.append("\(direction) \(elements[index].label)") }
+        }
         func submit() throws { app.presses.append("return") }
     }
 
@@ -147,6 +149,12 @@ final class DriveTests: XCTestCase {
         XCTAssertEqual(output.status, 1)
         XCTAssertTrue(output.message.contains("com.x is not running"), output.message)
         XCTAssertTrue(output.message.contains("Fatal error: boom"), output.message)
+    }
+
+    func testSwipeIsNamedAfterTheFinger() async {
+        _ = await run("launch", "--bundle", "com.x")
+        _ = await run("swipe", "left", "Increment")
+        XCTAssertEqual(app.presses, ["right Increment"], "a finger going left shows what is to the right")
     }
 
     func testAfterACrashAMissSaysTheAppIsGone() async {

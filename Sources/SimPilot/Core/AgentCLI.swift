@@ -37,7 +37,7 @@ struct AgentCLI: Sendable {
     3. Drive it. No screenshots needed: each command prints only what changed. The first launch on \
     a simulator takes about 20 s; after that each step takes a few seconds.
        `simpilot tap "Continue"`, `tap #identifier`, `tap @4`, `type #email "a@b.com" --submit`, \
-    `scroll down`, `wait "Welcome"`, `look`. `launch --fresh` starts from a clean install.
+    `scroll down`, `swipe left "Milk"`, `wait "Welcome"`, `look`. `launch --fresh` starts from a clean install.
        If the app crashes, the command fails and prints the fatal error.
        `simpilot logs` shows what the app itself logged.
     4. Keep what you verified as a test: `simpilot save flows/signup.flow`, add `expect "…"` \
@@ -74,7 +74,9 @@ struct AgentCLI: Sendable {
                                              Enters any text, even what the keyboard shown can't
       submit                                 Presses the keyboard's return key
       scroll up|down|left|right [--in <target>]
-                                             On a row, `scroll left` swipes it (delete actions)
+                                             Shows what lies that way
+      swipe up|down|left|right <target>      Moves the finger that way: `swipe left` on a row
+                                             reaches its delete action
       wait <target> [--gone] [--timeout <seconds>]
       logs [--last 2m] [--match <text>]      What the app itself logged
 
