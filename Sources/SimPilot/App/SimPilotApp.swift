@@ -5,8 +5,10 @@ struct SimPilotApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
     var body: some Scene {
-        MenuBarExtra("SimPilot", systemImage: "iphone.gen3.radiowaves.left.and.right") {
+        MenuBarExtra {
             MenuContent(model: delegate.model, windows: delegate.windows)
+        } label: {
+            Image(nsImage: MenuBarIcon.image)
         }
     }
 }
