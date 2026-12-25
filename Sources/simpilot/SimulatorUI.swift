@@ -11,6 +11,7 @@ struct UIElement: Codable, Equatable, Sendable {
     var value: String = ""
     var identifier: String = ""
     var enabled = true
+    var selected = false
 
     /// The line that stands for the software keyboard, as the runner reports it.
     static let keyboardShown = "keyboard shown"
@@ -22,6 +23,7 @@ struct UIElement: Codable, Equatable, Sendable {
         if !identifier.isEmpty, identifier != label { parts.append("#\(identifier)") }
         if !value.isEmpty { parts.append("=\"\(Self.oneLine(value))\"") }
         if !enabled { parts.append("(disabled)") }
+        if selected { parts.append("(selected)") }
         return parts.joined(separator: " ")
     }
 
@@ -54,7 +56,8 @@ extension UIScreen {
 
 /// Reads simulators' screens. Behind a protocol so tests need no Simulator.
 protocol SimulatorUI: Sendable {
-    /// Gets ready to read a simulator, before an app is launched on it.
+    /// Gets ready before an app is closed or launched: starts what reads the screen, and leaves
+    /// the app in front the way a person would, so it isn't killed with work unsaved.
     func prepare(_ device: SimDevice) async throws
     func screen(of device: SimDevice) async throws -> UIScreen
     /// Lets go of a simulator that is being given back.

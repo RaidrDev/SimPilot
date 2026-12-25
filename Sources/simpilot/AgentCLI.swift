@@ -229,6 +229,7 @@ struct AgentCLI: Sendable {
         guard let action else { return try await screenCommand(command, arguments, on: device) }
         // The runner takes the screen while it starts, so it goes first. If it can't, the app
         // still launches, and reading the screen says why.
+        if command == "terminate" { try? await ui?.prepare(device) }
         if command == "launch" || command == "relaunch" {
             if arguments.flag("fresh") {
                 // Erasing an app's data is only free on a simulator made for this.

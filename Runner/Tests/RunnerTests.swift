@@ -70,6 +70,8 @@ final class RunnerTests: XCTestCase {
         case "activate":
             XCUIApplication(bundleIdentifier: request["app"] as? String ?? "").activate()
         case "tap":
+            let place = CGPoint(x: number("x"), y: number("y"))
+            if isCovered(request["label"] as? String ?? "", at: place) { return ["covered": true] }
             point(number("x"), number("y")).tap()
         case "type":
             // Tapping near the far end leaves the cursor after the last character. Some fields
@@ -88,12 +90,23 @@ final class RunnerTests: XCTestCase {
         case "drag":
             point(number("x"), number("y"))
                 .press(forDuration: 0.05, thenDragTo: point(number("toX"), number("toY")))
+        case "home":
+            XCUIDevice.shared.press(.home)
         case "ping", "quit":
             break
         default:
             return ["error": "Unknown request “\(command)”."]
         }
         return [:]
+    }
+
+    /// Whether something lies on top of the element, so that a tap would land on that instead.
+    private func isCovered(_ label: String, at place: CGPoint) -> Bool {
+        guard let app = front, !label.isEmpty else { return false }
+        let named = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label))
+        let here = named.allElementsBoundByIndex.filter { $0.frame.contains(place) }
+        // The same words may name a control and the text inside it: one that can be hit will do.
+        return !here.isEmpty && !here.contains(where: \.isHittable)
     }
 
     /// `waitForExistence` looks only once a second; typing is too common for that.
@@ -184,7 +197,8 @@ private struct Reader {
         if label.isEmpty { label = node.title }
         var value = node.value.map { "\($0)" } ?? ""
         let identifier = node.identifier
-        if kind == "heading", label.isEmpty { label = identifier }
+        // An unnamed navigation bar is identified by a class name, which means nothing.
+        if kind == "heading", label.isEmpty, !identifier.hasPrefix("_Tt") { label = identifier }
         var erase = 0
         if kind == "field" {
             // A field is known by its placeholder, which an empty one also reports as its value.
@@ -208,7 +222,7 @@ private struct Reader {
         case "field", "switch", "slider":
             if inControl, label.isEmpty, identifier.isEmpty { return }
         default:
-            guard !label.isEmpty || !identifier.isEmpty else { return }
+            guard !label.isEmpty || !identifier.isEmpty && !identifier.hasPrefix("_Tt") else { return }
         }
         // Web pages describe one thing twice, nested.
         if kind == "text" || kind == "other" || kind == "image", elements.contains(where: {
@@ -225,8 +239,9 @@ private struct Reader {
 
         elements.append([
             "kind": kind, "label": label, "value": value,
-            "identifier": borrowed || identifier == "AdditionalDimmingOverlay" ? "" : identifier,
-            "enabled": node.isEnabled, "erase": erase,
+            "identifier": borrowed || identifier == "AdditionalDimmingOverlay" || identifier.hasPrefix("_Tt")
+                ? "" : identifier,
+            "enabled": node.isEnabled, "selected": node.isSelected, "erase": erase,
             "x": Double(centre.x), "y": Double(centre.y),
             "width": Double(frame.width), "height": Double(frame.height),
         ])

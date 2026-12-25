@@ -12,7 +12,11 @@ struct RunnerSimulatorUI: SimulatorUI {
     private let running = RunningApps()
 
     func prepare(_ device: SimDevice) async throws {
-        _ = try await runners.start(on: device.udid)
+        let (port, fresh) = try await runners.start(on: device.udid)
+        // Starting the runner has already covered the app.
+        if !fresh { _ = try RunnerConnection.send(["command": "home"], to: port) }
+        // Time for the app to do what it does when a person leaves it, such as saving.
+        try await Task.sleep(for: .seconds(1))
     }
 
     func stop(udid: String) {
@@ -83,6 +87,7 @@ struct RunnerScreen: UIScreen {
         var value: String?
         var identifier: String?
         var enabled: Bool?
+        var selected: Bool?
         var x: Double?, y: Double?, width: Double?, height: Double?
         var erase: Int?
     }
@@ -105,7 +110,7 @@ struct RunnerScreen: UIScreen {
         app = decoded.app ?? ""
         elements = items.map {
             UIElement(kind: $0.kind, label: $0.label, value: $0.value ?? "", identifier: $0.identifier ?? "",
-                      enabled: $0.enabled ?? true)
+                      enabled: $0.enabled ?? true, selected: $0.selected ?? false)
         }
         places = items.map {
             Place(x: $0.x ?? 0, y: $0.y ?? 0, width: $0.width ?? 0, height: $0.height ?? 0, erase: $0.erase ?? 0)
@@ -129,7 +134,12 @@ struct RunnerScreen: UIScreen {
 
     func press(_ index: Int) throws {
         let point = try touchPoint(index)
-        _ = try RunnerConnection.send(["command": "tap", "x": point.x, "y": point.y], to: port)
+        let answer = try RunnerConnection.send(
+            ["command": "tap", "x": point.x, "y": point.y, "label": elements[index].label], to: port)
+        if (try? JSONSerialization.jsonObject(with: answer) as? [String: Any])?["covered"] as? Bool == true {
+            throw UIError(message: "\(elements[index].description) is on screen but something covers it, "
+                + "so it was not tapped. `scroll down` (or up) to bring it clear.")
+        }
     }
 
     func setText(_ text: String, at index: Int) throws {

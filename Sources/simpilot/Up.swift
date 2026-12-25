@@ -126,10 +126,10 @@ extension AgentCLI {
         }
 
         let service = claims.service
+        try? await ui?.prepare(device)
         await service.terminate(product.bundle, on: device.udid)
         if arguments.flag("fresh") { try? await service.uninstall(product.bundle, on: device.udid) }
         try await service.install(product.path, on: device.udid)
-        try? await ui?.prepare(device)
         try await service.launch(product.bundle, on: device.udid)
         let screen = try await opened(product.bundle, on: device, step: ["launch", "--bundle", product.bundle]
             + (arguments.flag("fresh") ? ["--fresh"] : []))

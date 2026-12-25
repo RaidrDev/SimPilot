@@ -32,6 +32,11 @@ final class RunnerScreenTests: XCTestCase {
         XCTAssertEqual(try screen.touchPoint(1).x, 200)
     }
 
+    func testSaysWhatIsSelected() throws {
+        let screen = try screen(#"{"elements":[{"kind":"button","label":"All","selected":true}]}"#)
+        XCTAssertEqual(screen.elements[0].description, "button \"All\" (selected)")
+    }
+
     func testAnUnknownKindIsRefused() {
         XCTAssertThrowsError(try screen(#"{"elements":[{"kind":"hologram","label":"x"}]}"#))
     }
