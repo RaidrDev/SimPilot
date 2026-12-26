@@ -173,7 +173,7 @@ final class DriveTests: XCTestCase {
         let miss = await run("tap", "back")
         XCTAssertEqual(miss.status, 1, miss.text)
         XCTAssertEqual(app.presses, [])
-        let seen = await run("expect", "days back")
+        let seen = await run("expect", "days back", "--partial")
         XCTAssertEqual(seen.status, 0, "checking that text is there still matches part of it")
     }
 

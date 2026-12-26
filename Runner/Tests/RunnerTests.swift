@@ -1,3 +1,4 @@
+import CryptoKit
 import XCTest
 
 /// One long test that answers `simpilot`: one JSON line in, one JSON line out, per connection.
@@ -11,9 +12,10 @@ final class RunnerTests: XCTestCase {
 
     func testServe() throws {
         continueAfterFailure = true
-        guard let portFile = ProcessInfo.processInfo.environment["SIMPILOT_PORT_FILE"] else {
-            throw XCTSkip("Run by `simpilot`.")
-        }
+        let environment = ProcessInfo.processInfo.environment
+        guard let portFile = environment["SIMPILOT_PORT_FILE"], let token = environment["SIMPILOT_TOKEN"],
+              let udid = environment["SIMULATOR_UDID"]
+        else { throw XCTSkip("Run by `simpilot`.") }
         let server = socket(AF_INET, SOCK_STREAM, 0)
         var address = sockaddr_in()
         address.sin_family = sa_family_t(AF_INET)
@@ -34,9 +36,15 @@ final class RunnerTests: XCTestCase {
             guard poll(&waiting, 1, Self.idleMinutes * 60_000) > 0 else { return }
             let client = accept(server, nil, nil)
             defer { close(client) }
+            // Somebody who connects and says nothing must not hold up everybody else.
+            var patience = timeval(tv_sec: 5, tv_usec: 0)
+            let size = socklen_t(MemoryLayout<timeval>.size)
+            setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &patience, size)
+            setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, &patience, size)
+            let deadline = Date().addingTimeInterval(15)
             var data = Data()
             var buffer = [UInt8](repeating: 0, count: 4096)
-            while !data.contains(0x0A), data.count < 1_000_000 {
+            while !data.contains(0x0A), data.count < 1_000_000, Date() < deadline {
                 let count = read(client, &buffer, buffer.count)
                 guard count > 0 else { break }
                 data.append(contentsOf: buffer.prefix(count))
@@ -45,7 +53,17 @@ final class RunnerTests: XCTestCase {
             guard let request = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
                   let command = request["command"] as? String
             else { continue }
-            var answer = (try? JSONSerialization.data(withJSONObject: handle(command, request))) ?? Data()
+            // Any process on the Mac can reach this port: only the one that started the runner knows
+            // the token. `ping` proves to it that this is that runner, without saying the token.
+            let authorized = request["token"] as? String == token
+            let result: [String: Any] = if command == "ping" {
+                Self.identity(token: token, nonce: request["nonce"] as? String ?? "", udid: udid)
+            } else if authorized {
+                handle(command, request)
+            } else {
+                ["error": "Not authorized."]
+            }
+            var answer = (try? JSONSerialization.data(withJSONObject: result)) ?? Data()
             answer.append(0x0A)
             answer.withUnsafeBytes { bytes in
                 var sent = 0
@@ -55,8 +73,14 @@ final class RunnerTests: XCTestCase {
                     sent += count
                 }
             }
-            if command == "quit" { return }
+            if command == "quit", authorized { return }
         }
+    }
+
+    private static func identity(token: String, nonce: String, udid: String) -> [String: Any] {
+        let key = SymmetricKey(data: Data(token.utf8))
+        let proof = HMAC<SHA256>.authenticationCode(for: Data("\(nonce)|\(udid)".utf8), using: key)
+        return ["udid": udid, "proof": proof.map { String(format: "%02x", $0) }.joined()]
     }
 
     private func handle(_ command: String, _ request: [String: Any]) -> [String: Any] {
@@ -74,6 +98,11 @@ final class RunnerTests: XCTestCase {
             if isCovered(request["label"] as? String ?? "", at: place) { return ["covered": true] }
             point(number("x"), number("y")).tap()
         case "type":
+            let ends = [CGPoint(x: number("x"), y: number("y")), CGPoint(x: number("middleX"), y: number("y"))]
+            // Tapping a covered field would press whatever lies on it.
+            if isFieldCovered(at: ends[1]) { return ["covered": true] }
+            // Held on to as itself: the form may move when the keyboard comes up.
+            let field = fields().first { $0.frame.contains(ends[1]) }
             // Tapping near the far end leaves the cursor after the last character. Some fields
             // only take focus where their text is, so the middle is tried next.
             point(number("x"), number("y")).tap()
@@ -82,6 +111,10 @@ final class RunnerTests: XCTestCase {
             let text = erase + (request["text"] as? String ?? "")
             guard let app = front, keyboard(within: 3) else {
                 return ["error": "No keyboard came up: is that a text field?"]
+            }
+            // The keyboard may still belong to the field typed in before.
+            if !hasFocus(field, tappedAt: ends) {
+                return ["error": "That field did not take the focus, so nothing was typed."]
             }
             app.typeText(text)
         case "submit":
@@ -106,6 +139,40 @@ final class RunnerTests: XCTestCase {
         let named = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label))
         let here = named.allElementsBoundByIndex.filter { $0.frame.contains(place) }
         // The same words may name a control and the text inside it: one that can be hit will do.
+        return !here.isEmpty && !here.contains(where: \.isHittable)
+    }
+
+    private func fields() -> [XCUIElement] {
+        guard let app = front else { return [] }
+        return [app.textFields, app.secureTextFields, app.searchFields, app.textViews]
+            .flatMap(\.allElementsBoundByAccessibilityElement)
+    }
+
+    /// Whether the keyboard types into the field that was tapped. Both are read where they are
+    /// now; the points tapped only stand in when the field can't be found again.
+    private func hasFocus(_ field: XCUIElement?, tappedAt points: [CGPoint]) -> Bool {
+        guard let app = front else { return false }
+        let holders = app.descendants(matching: .any).matching(NSPredicate(format: "hasKeyboardFocus == true"))
+        let end = Date().addingTimeInterval(1)
+        repeat {
+            let focused = holders.allElementsBoundByIndex.map(\.frame)
+            // Nothing says it has the focus: there is nothing to go by.
+            if focused.isEmpty { return true }
+            if let field, field.exists {
+                let frame = field.frame
+                if focused.contains(where: {
+                    frame.contains(CGPoint(x: $0.midX, y: $0.midY)) || $0.contains(CGPoint(x: frame.midX, y: frame.midY))
+                }) { return true }
+            } else if focused.contains(where: { frame in points.contains { frame.contains($0) } }) {
+                return true
+            }
+            Thread.sleep(forTimeInterval: 0.1)
+        } while Date() < end
+        return false
+    }
+
+    private func isFieldCovered(at place: CGPoint) -> Bool {
+        let here = fields().filter { $0.frame.contains(place) }
         return !here.isEmpty && !here.contains(where: \.isHittable)
     }
 
@@ -242,6 +309,7 @@ private struct Reader {
             "identifier": borrowed || identifier == "AdditionalDimmingOverlay" || identifier.hasPrefix("_Tt")
                 ? "" : identifier,
             "enabled": node.isEnabled, "selected": node.isSelected, "erase": erase,
+            "secure": node.elementType == .secureTextField,
             "x": Double(centre.x), "y": Double(centre.y),
             "width": Double(frame.width), "height": Double(frame.height),
         ])

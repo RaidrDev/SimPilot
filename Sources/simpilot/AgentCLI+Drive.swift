@@ -52,24 +52,30 @@ extension AgentCLI {
             let gone = arguments.flag("gone")
             let value = arguments["value"]
             let state = arguments.flag("disabled") ? "--disabled" : arguments.flag("enabled") ? "--enabled" : nil
+            let partial = arguments.flag("partial")
             let elements = try await driver.wait(
-                for: target, gone: gone, value: value, enabled: state.map { $0 == "--enabled" }, on: device,
-                seconds: 5)
+                for: target, gone: gone, value: value, enabled: state.map { $0 == "--enabled" },
+                match: partial ? .partial : .exact, seen: session.seen, on: device, seconds: 5)
+            // A dead app shows none of what it should not.
             try await checkAlive(session, on: device)
             output = ["ok"]
             session.seen = elements
-            step = ["expect", target] + (gone ? ["--gone"] : []) + (value.map { ["--value", $0] } ?? [])
-                + (state.map { [$0] } ?? [])
+            step = Self.stepWords("expect", [target], (gone ? ["--gone"] : []) + (value.map { ["--value", $0] } ?? [])
+                + (state.map { [$0] } ?? []) + (partial ? ["--partial"] : []))
         case "wait":
             let target = try arguments.required(1, "what to wait for")
             guard let seconds = Double(arguments["timeout"] ?? "10"), (0...120).contains(seconds) else {
                 throw UsageError(message: "--timeout takes seconds, from 0 to 120.")
             }
             let gone = arguments.flag("gone")
-            let elements = try await driver.wait(for: target, gone: gone, on: device, seconds: seconds)
+            let partial = arguments.flag("partial")
+            let elements = try await driver.wait(
+                for: target, gone: gone, match: partial ? .partial : .exact, seen: session.seen,
+                on: device, seconds: seconds)
+            try await checkAlive(session, on: device)
             output = UIDriver.changes(from: session.seen, to: elements)
             session.seen = elements
-            step = ["wait", target] + (gone ? ["--gone"] : [])
+            step = Self.stepWords("wait", [target], (gone ? ["--gone"] : []) + (partial ? ["--partial"] : []))
         default:
             let before: UIScreen
             switch command {
@@ -77,9 +83,12 @@ extension AgentCLI {
                 let target = try arguments.required(1, "what to tap")
                 if arguments.flag("if-present") {
                     do {
-                        _ = try await driver.wait(for: target, gone: false, on: device, seconds: 2)
+                        _ = try await driver.wait(
+                            for: target, gone: false, match: .acting, seen: session.seen, on: device, seconds: 2)
                     } catch is ScreenError {
-                        session.steps.append(["tap", target, "--if-present"])
+                        // Not there because the dialog never came, or because the app is gone?
+                        try await checkAlive(session, on: device)
+                        session.steps.append(Self.stepWords("tap", [target], ["--if-present"]))
                         try sessions.save(session, for: device.udid)
                         return "(not there: \(target))"
                     }
@@ -88,17 +97,29 @@ extension AgentCLI {
                 (before, found) = try await driver.find(target, on: device, seen: session.seen)
                 let element = before.elements[found]
                 guard element.enabled else { throw UIError(message: "\(element.description) can't be tapped.") }
-                step = ["tap", Self.selector(found, in: before.elements)]
-                    + (arguments.flag("if-present") ? ["--if-present"] : [])
+                step = Self.stepWords("tap", [Self.selector(found, in: before.elements)],
+                                      arguments.flag("if-present") ? ["--if-present"] : [])
                 try before.press(found)
             case "type":
                 let target = try arguments.required(1, "the field")
                 let text = try arguments.required(2, "the text")
                 let found: Int
                 (before, found) = try await driver.find(target, on: device, seen: session.seen)
-                step = ["type", Self.selector(found, in: before.elements), text]
-                    + (arguments.flag("submit") ? ["--submit"] : [])
-                try before.setText(text, at: found)
+                let field = before.elements[found]
+                guard field.kind == .field else {
+                    throw UIError(message: "\(field.description) is not a text field, so nothing was typed.")
+                }
+                guard field.enabled else { throw UIError(message: "\(field.description) can't be typed in.") }
+                let selector = Self.selector(found, in: before.elements)
+                // A flow could aim a password at any field, where it would be there for all to read.
+                guard secret == nil || field.secure == true else {
+                    throw UIError(message: "\(field.description) is not a password field, so the password "
+                        + "was not typed.")
+                }
+                let recorded = secret == nil && field.secure == true
+                    ? "${\(FlowFile.secretName(for: selector, after: session.steps))}" : text
+                step = Self.stepWords("type", [selector, recorded], arguments.flag("submit") ? ["--submit"] : [])
+                try before.setText(secret ?? text, at: found)
                 if arguments.flag("submit") {
                     // The keyboard takes a moment to come up.
                     _ = try await driver.settled(device)
@@ -112,7 +133,7 @@ extension AgentCLI {
                 let found: Int
                 (before, found) = try await driver.find(
                     try arguments.required(2, "what to swipe"), on: device, seen: session.seen)
-                step = ["swipe", name, Self.selector(found, in: before.elements)]
+                step = Self.stepWords("swipe", [name, Self.selector(found, in: before.elements)])
                 try before.scroll(direction, at: found)
             case "submit":
                 before = try await driver.ui.screen(of: device)
@@ -137,11 +158,33 @@ extension AgentCLI {
             let after = try await driver.settled(device)
             try await checkAlive(session, on: device, inFront: after.app)
             output = UIDriver.changes(from: before.elements, to: after.elements)
+                + Self.mistyped(command, arguments, before: before.elements, after: after.elements)
             session.seen = after.elements
         }
         if let step { session.steps.append(step) }
         try sessions.save(session, for: device.udid)
         return output.joined(separator: "\n")
+    }
+
+    /// A field may reformat or refuse what is typed; say so rather than let it pass for typed.
+    private static func mistyped(
+        _ command: String, _ arguments: CLIArguments, before: [UIElement], after: [UIElement]
+    ) -> [String] {
+        guard command == "type", !arguments.flag("submit"), let target = arguments.word(1),
+              let text = arguments.word(2),
+              let was = try? UIDriver.resolve(target, in: before, seen: before, match: .acting),
+              before[was].secure != true,
+              let now = try? UIDriver.resolve("@\(was + 1)", in: after, seen: before),
+              after[now].value != text,
+              // A text that is also the placeholder reads as an empty field.
+              !(after[now].value.isEmpty && after[now].label == text)
+        else { return [] }
+        return ["warning: the field holds “\(after[now].value)”, not what was typed"]
+    }
+
+    /// A step as `run` will read it: words that start with dashes only survive after `--`.
+    static func stepWords(_ command: String, _ words: [String], _ options: [String] = []) -> [String] {
+        words.contains { $0.hasPrefix("--") } ? [command] + options + ["--"] + words : [command] + words + options
     }
 
     /// The steadiest way to name an element again: its identifier, else its label.
@@ -182,8 +225,10 @@ extension AgentCLI {
         return "launched \(bundle)\n\(screen)"
     }
 
-    func closed(on device: SimDevice) throws {
+    /// The app was closed on purpose. Closing another one says nothing about the one being driven.
+    func closed(_ bundle: String, on device: SimDevice) throws {
         var session = sessions.load(device.udid)
+        guard session.app == bundle else { return }
         session.app = nil
         try sessions.save(session, for: device.udid)
     }
@@ -266,6 +311,7 @@ extension AgentCLI {
         }
         let steps = try FlowFile.steps(lines.joined(separator: "\n"))
         guard !steps.isEmpty else { throw UsageError(message: "Give the steps: do 'tap Add' 'tap Save'.") }
+        try check(steps)
         let before = sessions.load(device.udid).seen
         for (position, step) in steps.enumerated() {
             let output = try await runStep(step, arguments, on: device)
@@ -280,12 +326,52 @@ extension AgentCLI {
             passed: true)
     }
 
+    /// Everything that can be refused is, before the first step runs: stopping halfway leaves
+    /// the app half driven.
+    private func check(_ steps: [(number: Int, words: [String])]) throws {
+        var missing: [String] = []
+        for step in steps {
+            // The command goes first, so that no option hides which one it is.
+            guard let command = step.words.first, !command.hasPrefix("-") else {
+                throw UsageError(message: "A step starts with its command (line \(step.number)).")
+            }
+            // Which simulator, and whether to overrule its owner, is for whoever runs the steps to say.
+            let options = step.words.prefix { $0 != "--" }
+            if let banned = options.first(where: { $0 == "--force" || $0 == "--device" }) {
+                throw UsageError(message: "“\(banned)” can't be part of a step (line \(step.number)).")
+            }
+            if ["claim", "release", "gc", "run", "save", "shots", "uninstall", "up", "do"].contains(command) {
+                throw UsageError(message: "“\(command)” can't be one of several steps (line \(step.number)).")
+            }
+            // A plain name: whatever it says, it ends up in a new folder of the report.
+            if command == "screenshot" {
+                guard step.words.count == 2, !step.words[1].hasPrefix("."), !step.words[1].contains("/") else {
+                    throw UsageError(message: "A flow's screenshot takes a plain file name, without folders "
+                        + "(line \(step.number)).")
+                }
+            }
+            if let name = secretName(of: step.words), environment[name] == nil, !missing.contains(name) {
+                missing.append(name)
+            }
+        }
+        if !missing.isEmpty {
+            throw UsageError(message: "Set \(missing.joined(separator: ", ")) to what is typed in the password "
+                + "fields: passwords are not saved in flows.")
+        }
+    }
+
+    /// The variable a `type` step takes its text from.
+    private func secretName(of words: [String]) -> String? {
+        guard words.first == "type", let text = (try? CLIArguments(words))?.word(2) else { return nil }
+        return FlowFile.secret(in: text)
+    }
+
     private func runStep(
         _ step: (number: Int, words: [String]), _ arguments: CLIArguments, on device: SimDevice, language: String? = nil
     ) async throws -> Output {
         var words = step.words
         switch words.first {
-        case "expect-gone": words = ["expect"] + words.dropFirst() + ["--gone"]
+        case "expect-gone": words.replaceSubrange(0...0, with: ["expect", "--gone"])
         case "launch", "relaunch":
             if let language {
                 if let at = words.firstIndex(of: "--lang"), words.indices.contains(at + 1) {
@@ -295,11 +381,14 @@ extension AgentCLI {
                 }
                 words[0] = "relaunch"
             }
-        case "claim", "release", "gc", "run", "save", "shots", "uninstall", "up", "do":
-            throw UsageError(message: "“\(words[0])” can't be one of several steps (line \(step.number)).")
         default: break
         }
-        return await run(words + ["--device", device.udid] + (arguments.flag("force") ? ["--force"] : []))
+        var command = self
+        command.secret = secretName(of: words).flatMap { environment[$0] }
+        // Ahead of any `--`, after which everything is plain text.
+        words.insert(
+            contentsOf: ["--device", device.udid] + (arguments.flag("force") ? ["--force"] : []), at: min(1, words.count))
+        return await command.run(words)
     }
 
     func saveFlow(_ arguments: CLIArguments, on device: SimDevice) throws -> [String: Any] {
@@ -308,6 +397,8 @@ extension AgentCLI {
         guard !steps.isEmpty else { throw UIError(message: "Nothing to save: `launch` an app and drive it first.") }
         let text = "# SimPilot flow. On your own simulator: simpilot claim, simpilot install <App.app>,\n"
             + "# then simpilot run \(file.lastPathComponent). `expect` lines are what it checks.\n"
+            + (steps.contains { $0.contains { FlowFile.secret(in: $0) != nil } }
+                ? "# Passwords are not saved: set the ${\(FlowFile.secretPrefix)…} variables below.\n" : "")
             + steps.map(FlowFile.line).joined(separator: "\n") + "\n"
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try text.write(to: file, atomically: true, encoding: .utf8)
@@ -320,6 +411,35 @@ extension AgentCLI {
         return result
     }
 
+    /// `name` as a PNG's file name that `taken` doesn't hold yet.
+    static func pngName(_ name: String, taken: (String) -> Bool) -> String {
+        let plain = String(name.drop { $0 == "." || $0 == "-" })
+        let stem = (plain as NSString).deletingPathExtension
+        let base = stem.isEmpty ? "screenshot" : stem
+        var result = base + ".png", number = 2
+        while taken(result) {
+            result = "\(base)-\(number).png"
+            number += 1
+        }
+        return result
+    }
+
+    /// In a flow a screenshot is only a name, saved in the report: one of its own, so none is lost.
+    func recordScreenshot(_ name: String, on device: SimDevice) throws {
+        let used = Set(sessions.load(device.udid).steps.filter { $0.first == "screenshot" }
+            .compactMap { $0.last?.lowercased() })
+        try record(["screenshot", Self.pngName(name) { used.contains($0.lowercased()) }], on: device)
+    }
+
+    private static func newFolder(_ name: String, in parent: URL) throws -> URL {
+        for number in 1...10_000 {
+            let folder = parent.appendingPathComponent("\(name)-\(number)")
+            if mkdir(folder.path, 0o755) == 0 { return folder }
+            guard errno == EEXIST else { break }
+        }
+        throw UIError(message: "Could not create a folder in \(parent.path).")
+    }
+
     /// Runs each line as a command, stopping at the first that fails.
     func runFlow(_ arguments: CLIArguments, on device: SimDevice) async throws -> FlowOutcome {
         let file = url(try arguments.required(1, "a flow file"))
@@ -329,10 +449,38 @@ extension AgentCLI {
         let report = arguments["report"].map(url)
         if let report { try FileManager.default.createDirectory(at: report, withIntermediateDirectories: true) }
 
+        // Before anything runs, and leaving no earlier verdict behind in the report.
+        do {
+            try check(steps)
+        } catch let error as UsageError {
+            if let report {
+                try "# \(file.lastPathComponent): failed\n\nNothing was run. \(error.message)\n"
+                    .write(to: report.appendingPathComponent("report.md"), atomically: true, encoding: .utf8)
+            }
+            throw error
+        }
+
         var rows: [String] = []
         var failure: String?
+        var skipped = 0
+        // Screenshots go to a new folder of the report, so a flow can't replace a file.
+        var shots: URL?
         for (position, step) in steps.enumerated() {
-            let output = try await runStep(step, arguments, on: device, language: language)
+            var words = step.words
+            if words.first == "screenshot" {
+                guard let report else {
+                    try recordScreenshot(words[1], on: device)
+                    skipped += 1
+                    rows.append("\(position + 1). ⏭ `\(FlowFile.line(words))`")
+                    continue
+                }
+                if shots == nil { shots = try Self.newFolder("screenshots", in: report) }
+                let folder = shots!
+                words[1] = folder.appendingPathComponent(Self.pngName(words[1]) {
+                    FileManager.default.fileExists(atPath: folder.appendingPathComponent($0).path)
+                }).path
+            }
+            let output = try await runStep((step.number, words), arguments, on: device, language: language)
             var row = "\(position + 1). \(output.status == 0 ? "✅" : "❌") `\(FlowFile.line(step.words))`"
             if let report {
                 let image = "step-\(position + 1).png"
@@ -351,6 +499,7 @@ extension AgentCLI {
         }
         var lines = ["\(failure == nil ? "passed" : "stopped"): \(rows.count) of \(steps.count) steps"]
         if let failure { lines.append(failure) }
+        if skipped > 0 { lines.append("\(skipped) screenshot(s) skipped: run with --report to keep them.") }
         if let report {
             let title = "# \(file.lastPathComponent): \(failure == nil ? "passed" : "failed")"
             let header = "\(title)\n\n\(device.name), \(device.runtimeName)" + (language.map { ", \($0)" } ?? "")

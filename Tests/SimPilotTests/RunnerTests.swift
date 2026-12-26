@@ -3,7 +3,7 @@ import XCTest
 
 final class RunnerScreenTests: XCTestCase {
     private func screen(_ json: String) throws -> RunnerScreen {
-        try RunnerScreen(answer: Data(json.utf8), port: 1)
+        try RunnerScreen(answer: Data(json.utf8), runner: RunnerEndpoint(port: 1, token: "t"))
     }
 
     func testReadsWhatTheRunnerAnswers() throws {

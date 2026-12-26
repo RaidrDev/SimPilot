@@ -48,6 +48,7 @@ $ simpilot type Email a@b.com
 - `up` prints only the errors of a failed build.
 - `tap`, `type`, `swipe`, `scroll`, `wait`; `do` runs several in one call.
 - If the app crashes, the command fails and prints the fatal error.
+- `type` only types in text fields, and fails if the field is covered or doesn't take the focus.
 - `launch --fresh` starts from a clean install; `open-url`, `push`, `privacy`, `ui` (dark mode,
   Dynamic Type), `defaults`, `screenshot` and `shots` (every language and appearance) cover the rest.
 - `simpilot help` lists every command.
@@ -55,7 +56,9 @@ $ simpilot type Email a@b.com
 ## Tests that come out of it
 
 `expect` checks things as the agent goes: text that should be there, `--value 1` for a switch that
-is on, `--disabled` for what must not be possible. `save` writes down the steps since the last
+is on, `--disabled` for what must not be possible. A check needs the whole label (`--partial` takes
+part of it). `--gone` only speaks for what is on screen, and fails while the keyboard hides part of
+it. `save` writes down the steps since the last
 launch, checks included, and they replay without an agent:
 
 ```
@@ -69,6 +72,13 @@ expect "Check your inbox"
 simpilot run flows/signup.flow --lang en-US --report build/report
 ```
 
+What was typed in a password field is not saved: the flow says `${SIMPILOT_SECRET_PASSWORD}` (named
+after the field, one per password typed), and `run` reads it from that environment variable and
+only types it in a password field. A flow can't use `--force` or
+`--device`, and a `screenshot` step only writes a plain file name into the report's folder (without
+`--report` it is skipped). Still,
+read a flow from somebody else before running it: it drives the app as written.
+
 The report is a `report.md` with a screenshot of each step. Flows that target
 `accessibilityIdentifier`s (`#email`) work in every language; ones that target labels don't.
 
@@ -80,6 +90,7 @@ each other's, or on yours.
 - A claim is abandoned once its worktree is gone or it has been idle for four hours;
   `simpilot gc` releases those.
 - SimPilot only ever deletes simulators it created (named `SimPilot …`).
+- `--device` works on a simulator you claimed (`claim --device`); anything else needs `--force`.
 - Claims are advisory: they stop other `simpilot` commands, not a script calling `simctl` itself.
 
 ## How it works
@@ -87,7 +98,8 @@ each other's, or on yours.
 `Runner/` is a small XCUITest that runs **inside** the simulator and answers on a local port, so
 nothing depends on the Simulator window or the pointer. `simpilot` builds it the first time it is
 needed (and again after an Xcode update); the first launch on a simulator takes about 20 seconds.
-After that, reading the screen takes about half a second and an action one to four.
+After that, reading the screen takes about half a second and an action one to four. It only obeys
+the command that started it, which holds a secret made for that start.
 
 ## Limits
 
@@ -96,7 +108,7 @@ After that, reading the screen takes about half a second and an action one to fo
 - An app that never stops animating makes each step slow, because XCUITest waits for it.
 - Creating a simulator sets off macOS indexing, which loads the Mac for a while.
 - The runner installs two small apps of its own in the simulator; `simpilot apps` hides them.
-- Tested with Xcode 26.3 and iOS 26.2.
+- Last tried on a simulator with Xcode 26.3 and iOS 26.2.
 
 ## Developing
 

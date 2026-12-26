@@ -12,6 +12,8 @@ struct UIElement: Codable, Equatable, Sendable {
     var identifier: String = ""
     var enabled = true
     var selected = false
+    /// A password field. Optional so that sessions saved without it still load.
+    var secure: Bool?
 
     /// The line that stands for the software keyboard, as the runner reports it.
     static let keyboardShown = "keyboard shown"

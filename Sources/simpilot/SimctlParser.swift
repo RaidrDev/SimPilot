@@ -9,6 +9,7 @@ enum SimctlParser {
             let isAvailable: Bool?
             let dataPathSize: Int64?
             let logPathSize: Int64?
+            let deviceTypeIdentifier: String?
         }
         let devices: [String: [Device]]
     }
@@ -21,7 +22,8 @@ enum SimctlParser {
                 SimDevice(
                     udid: $0.udid, name: $0.name, runtimeIdentifier: runtime, state: $0.state,
                     isAvailable: $0.isAvailable ?? false,
-                    diskSize: ($0.dataPathSize ?? 0) + ($0.logPathSize ?? 0))
+                    diskSize: ($0.dataPathSize ?? 0) + ($0.logPathSize ?? 0),
+                    deviceType: $0.deviceTypeIdentifier)
             }
         }
         .sorted {
