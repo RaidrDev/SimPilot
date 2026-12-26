@@ -120,13 +120,19 @@ extension AgentCLI {
                 }
                 let recorded = secret == nil && field.secure == true
                     ? "${\(FlowFile.secretName(for: selector, after: session.steps))}" : text
-                step = Self.stepWords("type", [selector, recorded], (arguments.flag("submit") ? ["--submit"] : [])
-                    + (arguments.flag("anyway") ? ["--anyway"] : []))
-                warning = try before.setText(secret ?? text, at: found, anyway: arguments.flag("anyway"))
+                step = Self.stepWords("type", [selector, recorded],
+                                      ["submit", "anyway", "allow-rewrite"].filter(arguments.flag).map { "--" + $0 })
+                warning = try before.setText(
+                    secret ?? text, at: found, anyway: arguments.flag("anyway"),
+                    rewrites: arguments.flag("allow-rewrite"))
                 if arguments.flag("submit") {
                     // The keyboard takes a moment to come up.
-                    _ = try await driver.settled(device)
-                    try await driver.ui.screen(of: device).submit()
+                    let typed = try await driver.settled(device)
+                    // A field that left when filled, such as a code, has nothing to submit.
+                    let left = !typed.elements.contains { $0.label == UIElement.keyboardShown }
+                        && !typed.elements.contains { $0.kind == .field && $0.identifier == field.identifier
+                            && $0.label == field.label }
+                    if !left { try await driver.ui.screen(of: device).submit() }
                 }
             case "swipe":
                 // Named after the finger; scrolling is named after where the content goes.
@@ -306,17 +312,25 @@ extension AgentCLI {
         guard !steps.isEmpty else { throw UsageError(message: "Give the steps: do 'tap Add' 'tap Save'.") }
         try check(steps, fromFile: false)
         let before = sessions.load(device.udid).seen
+        var warnings: [String] = []
         for (position, step) in steps.enumerated() {
             let output = try await runStep(step, arguments, on: device)
             guard output.status == 0 else {
-                return FlowOutcome(text: "stopped at step \(position + 1) of \(steps.count): "
-                    + "\(FlowFile.line(step.words))\n\(output.message)", passed: false)
+                return FlowOutcome(text: (["stopped at step \(position + 1) of \(steps.count): "
+                    + "\(FlowFile.line(step.words))", output.message] + warnings).joined(separator: "\n"), passed: false)
             }
+            warnings += Self.warnings(in: output, step: position + 1)
         }
         let after = sessions.load(device.udid).seen
         return FlowOutcome(
-            text: (["done: \(steps.count) steps"] + UIDriver.changes(from: before, to: after)).joined(separator: "\n"),
+            text: (["done: \(steps.count) steps"] + UIDriver.changes(from: before, to: after) + warnings)
+                .joined(separator: "\n"),
             passed: true)
+    }
+
+    /// What a step passed with but said to watch out for.
+    private static func warnings(in output: Output, step: Int) -> [String] {
+        output.text.split(separator: "\n").filter { $0.hasPrefix("warning: ") }.map { "\($0) (step \(step))" }
     }
 
     /// Everything that can be refused is, before the first step runs: stopping halfway leaves
@@ -329,8 +343,9 @@ extension AgentCLI {
                 throw UsageError(message: "A step starts with its command (line \(step.number)).")
             }
             // Which simulator, and whether to overrule its owner, is for whoever runs the steps to say.
-            let options = step.words.prefix { $0 != "--" }
-            if let banned = options.first(where: { $0 == "--force" || $0 == "--device" }) {
+            // Asked of the parsed words, so that no spelling (`--device=X`) gets past.
+            let parsed = try CLIArguments(step.words)
+            if let banned = parsed.flag("force") ? "--force" : parsed["device"] != nil ? "--device" : nil {
                 throw UsageError(message: "“\(banned)” can't be part of a step (line \(step.number)).")
             }
             if ["claim", "release", "gc", "run", "save", "shots", "uninstall", "up", "do"].contains(command) {
@@ -457,6 +472,7 @@ extension AgentCLI {
 
         var rows: [String] = []
         var failure: String?
+        var warned: [String] = []
         var skipped = 0
         // Screenshots go to a new folder of the report, so a flow can't replace a file.
         var shots: URL?
@@ -483,6 +499,9 @@ extension AgentCLI {
                     row += "\n\n   <img src=\"\(image)\" width=\"220\">\n"
                 }
             }
+            let warnings = Self.warnings(in: output, step: position + 1)
+            warned += warnings
+            for warning in warnings { row += "\n\n   ⚠️ \(warning)" }
             if output.status != 0 {
                 row += "\n\n```\n\(output.message)\n```"
                 failure = "failed at line \(step.number): \(FlowFile.line(step.words))\n\(output.message)"
@@ -494,6 +513,7 @@ extension AgentCLI {
         }
         var lines = ["\(failure == nil ? "passed" : "stopped"): \(rows.count) of \(steps.count) steps"]
         if let failure { lines.append(failure) }
+        lines += warned
         if skipped > 0 { lines.append("\(skipped) screenshot(s) skipped: run with --report to keep them.") }
         if let report {
             let title = "# \(file.lastPathComponent): \(failure == nil ? "passed" : "failed")"

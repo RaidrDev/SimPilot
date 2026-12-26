@@ -27,7 +27,7 @@ private final class FakeApp: SimulatorUI, @unchecked Sendable {
             if elements[index].label == "Crash" { app.crashed = true }
         }
 
-        func setText(_ text: String, at index: Int, anyway: Bool) throws -> String? {
+        func setText(_ text: String, at index: Int, anyway: Bool, rewrites: Bool) throws -> String? {
             app.elements[index].value = text
             return nil
         }
@@ -40,7 +40,7 @@ private final class FakeApp: SimulatorUI, @unchecked Sendable {
     private(set) var prepared = 0
     private(set) var stopped: [String] = []
 
-    func prepare(_ device: SimDevice) async throws { prepared += 1 }
+    func prepare(_ device: SimDevice, closing: String?) async throws { prepared += 1 }
     func stop(udid: String) { stopped.append(udid) }
     func screen(of device: SimDevice) async throws -> UIScreen { Screen(elements: elements, app: self) }
 }

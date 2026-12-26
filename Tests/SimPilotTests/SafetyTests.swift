@@ -17,7 +17,7 @@ private final class ScreenApp: SimulatorUI, @unchecked Sendable {
         let app: ScreenApp
 
         func press(_ index: Int, anyway: Bool) throws { app.pressed.append(elements[index].label) }
-        func setText(_ text: String, at index: Int, anyway: Bool) throws -> String? {
+        func setText(_ text: String, at index: Int, anyway: Bool, rewrites: Bool) throws -> String? {
             app.typed.append(text)
             app.elements[index].value = app.emptied ? "" : app.elements[index].secure == true ? "••••" : text
             return nil
@@ -26,7 +26,7 @@ private final class ScreenApp: SimulatorUI, @unchecked Sendable {
         func submit() throws {}
     }
 
-    func prepare(_ device: SimDevice) async throws { prepared += 1 }
+    func prepare(_ device: SimDevice, closing: String?) async throws { prepared += 1 }
     func screen(of device: SimDevice) async throws -> UIScreen { Screen(elements: elements, app: self) }
 }
 

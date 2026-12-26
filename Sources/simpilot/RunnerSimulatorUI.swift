@@ -11,17 +11,29 @@ struct RunnerSimulatorUI: SimulatorUI {
     /// Asking launchd takes far longer than reading the screen, so the answer is kept.
     private let running = RunningApps()
 
-    func prepare(_ device: SimDevice) async throws {
+    func prepare(_ device: SimDevice, closing: String?) async throws {
         let (runner, _) = try await runners.start(on: device.udid)
         // Some of the system's own processes always say they are in front, and hold nothing of ours.
         let last = lastApp(device.udid)
-        let apps = try await runningApps(on: device.udid).filter { $0 == last || !$0.hasPrefix("com.apple.") }
+        let running = try await runningApps(on: device.udid)
+        let apps = Self.toLeave(running: running, closing: closing, last: last)
         let answer = try RunnerConnection.send(["command": "leave", "apps": apps], to: runner)
         guard (try? JSONSerialization.jsonObject(with: answer) as? [String: Any])?["left"] as? Bool == true else {
             throw StillInFront()
         }
         // Time for the app to do what it does when a person leaves it, such as saving.
         try await Task.sleep(for: .seconds(1))
+    }
+
+    /// The apps to send to the background: the one about to be closed and the one last in use.
+    /// When neither is known, every one that is not the system's.
+    static func toLeave(running: [String], closing: String?, last: String?) -> [String] {
+        var known: [String] = []
+        for app in [closing, last].compactMap({ $0 }) where running.contains(app) && !known.contains(app) {
+            known.append(app)
+        }
+        if !known.isEmpty || closing != nil { return known }
+        return running.filter { !$0.hasPrefix("com.apple.") }
     }
 
     func stop(udid: String) {
@@ -87,9 +99,29 @@ struct RunnerScreen: UIScreen {
         var within: [Int] = []
         /// In a navigation bar, tab bar or toolbar.
         var bar = false
+        /// The scrolling containers it is in, and the frame (x, y, width, height) of the innermost.
+        var panes: [Int] = []
+        var pane: [Double] = []
+        /// Holds nothing: with a name, it can be a veil.
+        var leaf = false
 
         func holds(_ x: Double, _ y: Double) -> Bool {
             abs(x - self.x) <= width / 2 && abs(y - self.y) <= height / 2
+        }
+
+        func isCentred(on other: Place) -> Bool {
+            abs(x - other.x) <= 1 && abs(y - other.y) <= 1
+        }
+
+        /// Whether this one's pane lies inside the other's and is another one: a sheet or a panel
+        /// over the page behind it.
+        func floats(over other: Place) -> Bool {
+            guard pane.count == 4, other.pane.count == 4, let mine = panes.last, let theirs = other.panes.last,
+                  !panes.contains(theirs), !other.panes.contains(mine), pane != other.pane
+            else { return false }
+            return pane[0] >= other.pane[0] && pane[1] >= other.pane[1]
+                && pane[0] + pane[2] <= other.pane[0] + other.pane[2]
+                && pane[1] + pane[3] <= other.pane[1] + other.pane[3]
         }
 
         func holds(_ other: Place) -> Bool {
@@ -110,6 +142,9 @@ struct RunnerScreen: UIScreen {
         var node: Int?
         var within: [Int]?
         var bar: Bool?
+        var panes: [Int]?
+        var pane: [Double]?
+        var leaf: Bool?
     }
 
     private struct Answer: Decodable {
@@ -134,7 +169,8 @@ struct RunnerScreen: UIScreen {
         }
         places = items.map {
             Place(x: $0.x ?? 0, y: $0.y ?? 0, width: $0.width ?? 0, height: $0.height ?? 0,
-                  node: $0.node ?? 0, within: $0.within ?? [], bar: $0.bar ?? false)
+                  node: $0.node ?? 0, within: $0.within ?? [], bar: $0.bar ?? false,
+                  panes: $0.panes ?? [], pane: $0.pane ?? [], leaf: $0.leaf ?? false)
         }
         self.runner = runner
     }
@@ -155,18 +191,33 @@ struct RunnerScreen: UIScreen {
 
     /// Another element on the spot where this one would be touched. XCTest lists elements in
     /// reading order, not in the order they are drawn, so which one is on top can't be told: only
-    /// what is part of the other, lies under a bar or is a backdrop is ruled out.
+    /// the layouts where it is known are ruled out.
     func sharing(_ index: Int, at point: (x: Double, y: Double)) -> UIElement? {
-        let mine = places[index]
-        return elements.indices.first { other in
-            let theirs = places[other], kind = elements[other].kind
-            return other != index && ![.heading, .other].contains(kind)
-                && theirs.width > 0 && theirs.holds(point.x, point.y)
-                && !(theirs.node != 0 && mine.within.contains(theirs.node))
-                && !(mine.node != 0 && theirs.within.contains(mine.node))
-                && !(mine.bar && !theirs.bar)
-                && !(kind == .image && theirs.holds(mine))
+        elements.indices.first { other in
+            other != index && places[other].width > 0 && places[other].holds(point.x, point.y)
+                && canCover(other, index)
         }.map { elements[$0] }
+    }
+
+    private func canCover(_ other: Int, _ index: Int) -> Bool {
+        let mine = places[index], theirs = places[other]
+        switch elements[other].kind {
+        case .heading: return false
+        case .other: if !theirs.leaf { return false }
+        // A backdrop.
+        case .image: if theirs.holds(mine) { return false }
+        // A label drawn right on the middle of it, not big enough to be a veil over it.
+        case .text: if theirs.isCentred(on: mine), !theirs.holds(mine) { return false }
+        // A button inside a field, such as the one that clears it, is drawn on the field.
+        case .field: if [.button, .toggle].contains(elements[index].kind), theirs.holds(mine) { return false }
+        default: break
+        }
+        // One is part of the other.
+        if theirs.node != 0 && mine.within.contains(theirs.node)
+            || mine.node != 0 && theirs.within.contains(mine.node) { return false }
+        // Bars are drawn over what scrolls, and so is what floats over a list or a page.
+        if mine.bar && !theirs.bar || mine.panes.isEmpty && !theirs.panes.isEmpty { return false }
+        return !mine.floats(over: theirs)
     }
 
     private func refuseShared(_ index: Int, at point: (x: Double, y: Double), _ outcome: String) throws {
@@ -191,19 +242,19 @@ struct RunnerScreen: UIScreen {
         }
     }
 
-    func setText(_ text: String, at index: Int, anyway: Bool) throws -> String? {
+    func setText(_ text: String, at index: Int, anyway: Bool, rewrites: Bool) throws -> String? {
         let place = try place(index)
         // A tall text view takes the tap anywhere; a one-line field is only sure in its middle.
         if !anyway { try refuseShared(index, at: (place.x, place.y), "so nothing was typed") }
         let answer = try RunnerConnection.send([
-            "command": "type", "text": text, "anyway": anyway,
+            "command": "type", "text": text, "rewrites": rewrites,
             "x": place.x, "y": place.y, "endX": place.x + max(0, place.width / 2 - 8),
         ], to: runner)
         try refuseCovered(answer, index, "so nothing was typed")
         guard let held = Self.mistyped(answer, text) else { return nil }
         let message = "the field holds “\(held)”, not what was typed"
-        guard anyway else {
-            throw UIError(message: message + ". If the field rewrites what is typed, add --anyway.")
+        guard rewrites else {
+            throw UIError(message: message + ". If the field rewrites what is typed, add --allow-rewrite.")
         }
         return "warning: " + message
     }
@@ -251,7 +302,7 @@ struct RunnerEndpoint: Equatable, Sendable {
     let token: String
 
     /// A runner left running by another version would misread what is asked of it.
-    static let version = 2
+    static let version = 3
 
     /// What only the runner holding `token` in the simulator `udid` can answer to `nonce`.
     static func proof(token: String, nonce: String, udid: String) -> String {

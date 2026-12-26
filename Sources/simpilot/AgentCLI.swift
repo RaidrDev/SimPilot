@@ -51,9 +51,10 @@ struct AgentCLI: Sendable {
     a simulator takes about 20 s; after that each step takes a few seconds.
        `simpilot tap "Continue"`, `tap #identifier`, `tap @4`, `type #email "a@b.com" --submit`, \
     `scroll down`, `swipe left "Milk"`, `do 'tap Add' 'type Name Milk' 'tap Save'`, `wait "Welcome"`, `look`. `launch --fresh` starts from a clean install.
-       `tap` and `type` refuse a spot that two elements share (a floating button, a banner): look \
-    at a `screenshot`, and add `--anyway` if yours is on top. They can't see a layer that says \
-    nothing to accessibility (a plain color, a tap gesture): if a tap changes nothing, look.
+       `tap` and `type` refuse a spot that another element shares: look at a `screenshot`, and add \
+    `--anyway` if yours is on top. `type` fails if the field then holds something else; \
+    `--allow-rewrite` is for fields that reformat. What says nothing to accessibility (a plain \
+    color or background) can't be seen: check what a tap should have done with `expect`.
        If the app crashes, the command fails and prints the fatal error.
        `simpilot logs` shows what the app itself logged.
     4. Keep what you verified as a test: check it as you go with `simpilot expect "Welcome"` or \
@@ -61,7 +62,8 @@ struct AgentCLI: Sendable {
     true, not what a bug shows. Checks need the whole label (`--partial` for part of it); with \
     the keyboard up, `submit` before checking that something is `--gone`. `simpilot run flows/signup.flow --report build/report` replays it; \
     start it with `launch --bundle <id> --fresh` so it runs from a clean install.
-       What is typed in a password field is not saved: a flow says `${SIMPILOT_SECRET_…}`, so set those variables before \
+       Only type test passwords, and on your temporary simulator: it logs what is typed. \
+    What is typed in a password field is not saved: a flow says `${SIMPILOT_SECRET_…}`, so set those variables before \
     `run`. They are only typed in password fields. A flow's screenshots are kept only with `--report`.
     5. Also: `open-url`, `push`, `privacy grant|revoke|reset`, `ui --appearance dark --text-size max`, \
     `status-bar clean`, `screenshot <file.png>`, `shots` for every language and appearance.
@@ -111,7 +113,8 @@ struct AgentCLI: Sendable {
       type <target> <text> [--submit]        Replaces the field's text; --submit presses return.
                                              Enters any text, even what the keyboard shown can't.
                                              Fails if the field then holds something else
-                                             (--anyway: for fields that rewrite it)
+                                             (--allow-rewrite: for fields that rewrite it)
+                                             --anyway: even if another element shares the spot
       submit                                 Presses the keyboard's return key
       scroll up|down|left|right [--in <target>]
                                              Shows what lies that way
@@ -269,7 +272,7 @@ struct AgentCLI: Sendable {
         // Only for the app in use: leaving it for another one's sake would change the screen.
         let driven = SessionStore(registry: claims.registry).load(device.udid).app
         if let closing, device.isBooted, driven == nil || closing.isEmpty || closing == driven {
-            try await ui?.leaveApp(on: device)
+            try await ui?.leaveApp(closing.isEmpty ? nil : closing, on: device)
         }
         if command == "launch" || command == "relaunch" {
             if arguments.flag("fresh") {
@@ -281,7 +284,7 @@ struct AgentCLI: Sendable {
                 }
                 try await service.reinstall(try arguments.option("bundle"), on: device.udid)
             }
-            try await ui?.leaveApp(on: device)
+            try await ui?.leaveApp(arguments["bundle"], on: device)
         }
         var result = try await action(device)
 
@@ -457,7 +460,7 @@ struct AgentCLI: Sendable {
                         for (name, size) in sizes {
                             try await service.setAppearance(appearance, on: device.udid)
                             try await service.setContentSize(size, on: device.udid)
-                            try await ui?.leaveApp(on: device)
+                            try await ui?.leaveApp(bundle, on: device)
                             try await service.relaunch(bundle, on: device.udid, language: language)
                             // Time for the first screen to appear.
                             try await pause(.seconds(seconds))
@@ -527,7 +530,7 @@ struct AgentCLI: Sendable {
 
 /// Positional words, `--name value` options and `--name` flags.
 struct CLIArguments {
-    private static let flags: Set<String> = ["force", "no-boot", "gone", "partial", "submit", "fresh", "if-present", "anyway", "skill", "enabled", "disabled"]
+    private static let flags: Set<String> = ["force", "no-boot", "gone", "partial", "submit", "fresh", "if-present", "anyway", "allow-rewrite", "skill", "enabled", "disabled"]
     private static let options: Set<String> = [
         "device", "type", "purpose", "bundle", "lang", "appearance", "text-size",
         "out", "languages", "appearances", "sizes", "wait", "match", "in", "timeout", "report", "last", "value", "scheme", "project", "workspace",

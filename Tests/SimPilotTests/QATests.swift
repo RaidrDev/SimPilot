@@ -48,6 +48,56 @@ final class SharedSpotTests: XCTestCase {
         XCTAssertEqual(try sharing(screen(bar)), "Tab")
     }
 
+    /// Whether tapping (or typing in) the first element is refused because of the second.
+    private func refused(_ target: String, _ other: String) throws -> Bool {
+        let screen = try RunnerScreen(answer: Data(#"{"elements":[\#(target),\#(other)]}"#.utf8),
+                                      runner: RunnerEndpoint(port: 1, token: "t"))
+        return screen.sharing(0, at: try screen.touchPoint(0)) != nil
+    }
+
+    private func element(_ kind: String, _ x: Int, _ y: Int, _ width: Int, _ height: Int, _ more: String = "") -> String {
+        #"{"kind":"\#(kind)","label":"e","x":\#(x),"y":\#(y),"width":\#(width),"height":\#(height)\#(more)}"#
+    }
+
+    func testWhatFloatsOverAListOrAPageCanBeTapped() throws {
+        let row = element("button", 200, 790, 370, 52, #","node":9,"panes":[3],"pane":[0,0,402,874]"#)
+        let floating = element("button", 355, 794, 61, 59, #","node":20"#)
+        let under = element("button", 355, 790, 370, 52, #","node":9,"panes":[3],"pane":[0,0,402,874]"#)
+        XCTAssertFalse(try refused(floating, under))
+        XCTAssertTrue(try refused(row.replacingOccurrences(of: #""x":200"#, with: #""x":355"#), floating))
+    }
+
+    func testASheetIsOverThePageBehindIt() throws {
+        let sheet = element("button", 200, 557, 355, 50, #","node":40,"panes":[30],"pane":[8,415,386,451]"#)
+        let behind = element("button", 200, 541, 370, 52, #","node":9,"panes":[3],"pane":[0,0,402,874]"#)
+        XCTAssertFalse(try refused(sheet, behind))
+        XCTAssertTrue(try refused(behind, sheet))
+        // Side by side in the same list, or one list within another, says nothing about order.
+        let nested = element("button", 200, 541, 355, 50, #","node":40,"panes":[3,30],"pane":[8,415,386,451]"#)
+        XCTAssertTrue(try refused(nested, behind))
+    }
+
+    func testLabelsAndAccessoriesAreNotCovers() throws {
+        let button = element("button", 201, 380, 220, 60)
+        XCTAssertFalse(try refused(button, element("text", 201, 380, 49, 20)), "a label in the middle")
+        XCTAssertFalse(try refused(element("button", 201, 457, 112, 34), element("text", 201, 457, 186, 14)))
+        XCTAssertTrue(try refused(button, element("text", 201, 362, 49, 40)), "words off the middle")
+        XCTAssertTrue(try refused(button, element("text", 201, 380, 300, 90)), "a veil with a name")
+        XCTAssertTrue(try refused(button, element("other", 201, 380, 300, 90, #","leaf":true"#)))
+        XCTAssertFalse(try refused(button, element("other", 201, 380, 300, 90)), "a container")
+        let clear = element("button", 341, 641, 77, 14), field = element("field", 201, 641, 370, 34)
+        XCTAssertFalse(try refused(clear, field))
+        XCTAssertTrue(try refused(field, element("button", 201, 641, 100, 20)), "a button on the field")
+    }
+
+    func testTheAppsToLeave() {
+        let running = ["com.apple.Spotlight", "com.a", "com.b"]
+        XCTAssertEqual(RunnerSimulatorUI.toLeave(running: running, closing: "com.b", last: "com.a"), ["com.b", "com.a"])
+        XCTAssertEqual(RunnerSimulatorUI.toLeave(running: running, closing: "com.a", last: "com.a"), ["com.a"])
+        XCTAssertEqual(RunnerSimulatorUI.toLeave(running: running, closing: "com.gone", last: nil), [])
+        XCTAssertEqual(RunnerSimulatorUI.toLeave(running: running, closing: nil, last: nil), ["com.a", "com.b"])
+    }
+
     func testAFieldThatHoldsSomethingElseIsSaid() {
         func held(_ value: String, _ typed: String) -> String? {
             let answer = try! JSONSerialization.data(withJSONObject: ["value": value, "placeholder": "Email"])
@@ -119,17 +169,31 @@ private final class StubbornApp: SimulatorUI, @unchecked Sendable {
     var stopped = false
     var onStop: @Sendable () -> Void = {}
     private(set) var anyway: [Bool] = []
+    private(set) var rewrites: [Bool] = []
+    private(set) var submitted = 0
+    /// Whether filling the field takes the app somewhere else.
+    var leavesWhenFilled = false
+    var filled = false
 
     struct Screen: UIScreen {
         let app: StubbornApp
-        let elements = [UIElement(kind: .button, label: "Go"), UIElement(kind: .other, label: "--list")]
+        var elements: [UIElement] {
+            app.filled && app.leavesWhenFilled
+                ? [UIElement(kind: .text, label: "Welcome")]
+                : [UIElement(kind: .button, label: "Go"), UIElement(kind: .other, label: "--list"),
+                   UIElement(kind: .field, label: "Code")]
+        }
         func press(_ index: Int, anyway: Bool) throws { app.anyway.append(anyway) }
-        func setText(_ text: String, at index: Int, anyway: Bool) throws -> String? { nil }
+        func setText(_ text: String, at index: Int, anyway: Bool, rewrites: Bool) throws -> String? {
+            app.rewrites.append(rewrites)
+            app.filled = true
+            return rewrites ? "warning: the field holds “X”, not what was typed" : nil
+        }
         func scroll(_ direction: ScrollDirection, at index: Int?) throws {}
-        func submit() throws {}
+        func submit() throws { app.submitted += 1 }
     }
 
-    func prepare(_ device: SimDevice) async throws { if staysInFront { throw StillInFront() } }
+    func prepare(_ device: SimDevice, closing: String?) async throws { if staysInFront { throw StillInFront() } }
     func screen(of device: SimDevice) async throws -> UIScreen { Screen(app: self) }
     func stop(udid: String) { stopped = true; onStop() }
 }
@@ -181,6 +245,51 @@ final class ReleaseFindingsTests: XCTestCase {
         _ = await run("save", "a.flow")
         let text = try String(contentsOf: folder.appendingPathComponent("a.flow"), encoding: .utf8)
         XCTAssertTrue(text.hasSuffix("tap Go --anyway\n"), text)
+    }
+
+    func testNoSpellingOfAStepChoosesASimulator() async throws {
+        for step in ["tap Go --device=other", "tap Go --device other", "tap Go --force", "ui --device=other --appearance dark"] {
+            for force in [[], ["--force"]] {
+                let done = await cli.run(["do", "tap Go", step] + force)
+                XCTAssertEqual(done.status, 64, done.text)
+                try "tap Go\n\(step)\n".write(to: folder.appendingPathComponent("d.flow"), atomically: true, encoding: .utf8)
+                let replay = await cli.run(["run", "d.flow"] + force)
+                XCTAssertEqual(replay.status, 64, replay.text)
+            }
+        }
+        XCTAssertEqual(app.anyway, [], "refused before the first step")
+    }
+
+    func testAnywayDoesNotAcceptAnotherText() async throws {
+        _ = await run("launch", "--bundle", "com.x")
+        _ = await run("type", "Code", "a", "--anyway")
+        _ = await run("type", "Code", "a", "--allow-rewrite")
+        XCTAssertEqual(app.rewrites, [false, true])
+        _ = await run("save", "w.flow")
+        let text = try String(contentsOf: folder.appendingPathComponent("w.flow"), encoding: .utf8)
+        XCTAssertTrue(text.hasSuffix("type Code a --anyway\ntype Code a --allow-rewrite\n"), text)
+    }
+
+    func testDoAndTheReportKeepWarnings() async throws {
+        _ = await run("launch", "--bundle", "com.x")
+        let done = await run("do", "type Code a --allow-rewrite", "tap Go")
+        XCTAssertTrue(done.text.contains("warning: the field holds “X”, not what was typed (step 1)"), done.text)
+        try "type Code a --allow-rewrite\n".write(to: folder.appendingPathComponent("r.flow"), atomically: true, encoding: .utf8)
+        let replay = await run("run", "r.flow", "--report", "out")
+        XCTAssertTrue(replay.text.contains("warning: the field holds"), replay.text)
+        let report = try String(contentsOf: folder.appendingPathComponent("out/report.md"), encoding: .utf8)
+        XCTAssertTrue(report.contains("⚠️ warning: the field holds"), report)
+    }
+
+    func testAFieldThatLeftWhenFilledIsNotSubmitted() async throws {
+        app.leavesWhenFilled = true
+        _ = await run("launch", "--bundle", "com.x")
+        let typed = await run("type", "Code", "123456", "--submit")
+        XCTAssertEqual(typed.status, 0, typed.text)
+        XCTAssertEqual(app.submitted, 0)
+        _ = await run("save", "s.flow")
+        let text = try String(contentsOf: folder.appendingPathComponent("s.flow"), encoding: .utf8)
+        XCTAssertTrue(text.hasSuffix("type Code 123456 --submit\n"), text)
     }
 
     func testDoTakesAScreenshotPathAndAFlowDoesNot() async throws {
