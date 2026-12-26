@@ -17,10 +17,11 @@ let sources = environment["SIMPILOT_RUNNER_SOURCES"].map { URL(fileURLWithPath: 
         // .build/<platform>/<configuration>/simpilot
         prefix.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Runner")]
         .first { FileManager.default.fileExists(atPath: $0.appendingPathComponent("SimPilotRunner.xcodeproj").path) }
-let support = URL.applicationSupportDirectory.appendingPathComponent("SimPilot/runner")
 let registry = cli.claims.registry
 cli.ui = RunnerSimulatorUI(
-    runners: RunnerStore(sources: sources, directory: support),
+    runners: RunnerStore(
+        sources: sources,
+        directory: registry.file.deletingLastPathComponent().appendingPathComponent("runner")),
     simctl: cli.claims.service.simctl,
     lastApp: { SessionStore(registry: registry).load($0).app })
 

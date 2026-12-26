@@ -18,7 +18,7 @@ private final class FakeApp: SimulatorUI, @unchecked Sendable {
         let elements: [UIElement]
         let app: FakeApp
 
-        func press(_ index: Int) throws {
+        func press(_ index: Int, anyway: Bool) throws {
             app.presses.append(elements[index].label)
             if elements[index].label == "Increment" {
                 app.count += 1
@@ -27,7 +27,10 @@ private final class FakeApp: SimulatorUI, @unchecked Sendable {
             if elements[index].label == "Crash" { app.crashed = true }
         }
 
-        func setText(_ text: String, at index: Int) throws { app.elements[index].value = text }
+        func setText(_ text: String, at index: Int, anyway: Bool) throws -> String? {
+            app.elements[index].value = text
+            return nil
+        }
         func scroll(_ direction: ScrollDirection, at index: Int?) throws {
             if let index { app.presses.append("\(direction) \(elements[index].label)") }
         }

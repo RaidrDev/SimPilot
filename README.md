@@ -48,7 +48,11 @@ $ simpilot type Email a@b.com
 - `up` prints only the errors of a failed build.
 - `tap`, `type`, `swipe`, `scroll`, `wait`; `do` runs several in one call.
 - If the app crashes, the command fails and prints the fatal error.
-- `type` only types in text fields, and fails if the field is covered or doesn't take the focus.
+- `type` only types in text fields. It empties the field first, and fails if the field is covered,
+  doesn't take the focus or then holds something else (`--anyway` for one that rewrites what is
+  typed). A password field can't be read back: it is only made sure to be empty before typing.
+- `tap` and `type` fail when another element shares the spot, such as a banner or a floating
+  button: XCTest can't tell which of the two is on top. Look at a `screenshot` and add `--anyway`.
 - `launch --fresh` starts from a clean install; `open-url`, `push`, `privacy`, `ui` (dark mode,
   Dynamic Type), `defaults`, `screenshot` and `shots` (every language and appearance) cover the rest.
 - `simpilot help` lists every command.
@@ -74,7 +78,8 @@ simpilot run flows/signup.flow --lang en-US --report build/report
 
 What was typed in a password field is not saved: the flow says `${SIMPILOT_SECRET_PASSWORD}` (named
 after the field, one per password typed), and `run` reads it from that environment variable and
-only types it in a password field. A flow can't use `--force` or
+only types it in a password field. That goes by the field, not by what you type: a password typed
+into a field that shows plain text is saved, printed and recorded as written. A flow can't use `--force` or
 `--device`, and a `screenshot` step only writes a plain file name into the report's folder (without
 `--report` it is skipped). Still,
 read a flow from somebody else before running it: it drives the app as written.
@@ -101,14 +106,22 @@ needed (and again after an Xcode update); the first launch on a simulator takes 
 After that, reading the screen takes about half a second and an action one to four. It only obeys
 the command that started it, which holds a secret made for that start.
 
+XCTest writes down everything it types, passwords included. The runner's results stay in
+SimPilot's private folder while it runs, are deleted when it ends, and its output is not kept once
+it has started. If it is killed outright (the Mac loses power), they remain there until the next
+start or `release` of that simulator.
+
 ## Limits
 
 - Native apps (SwiftUI, UIKit). React Native, Expo and Flutter are untested.
 - No free coordinate taps or custom gestures.
+- What says nothing to accessibility is invisible to XCTest: a plain color or shape with a tap
+  gesture over a button, or the empty part of a banner. A tap there lands on that layer and still
+  succeeds; check what it should have done with `expect`.
 - An app that never stops animating makes each step slow, because XCUITest waits for it.
 - Creating a simulator sets off macOS indexing, which loads the Mac for a while.
 - The runner installs two small apps of its own in the simulator; `simpilot apps` hides them.
-- Last tried on a simulator with Xcode 26.3 and iOS 26.2.
+- Last tried on a simulator with Xcode 27.3 and iOS 27.3.
 
 ## Developing
 

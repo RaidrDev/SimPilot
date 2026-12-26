@@ -19,7 +19,7 @@ final class RunnerScreenTests: XCTestCase {
             "field #email =\"Email\"", "switch \"Sound\" =\"1\" (disabled)", "other \"keyboard shown\"",
         ])
         XCTAssertEqual(screen.places[0].y, 100)
-        XCTAssertThrowsError(try screen.press(2), "a summary line has nowhere to be tapped")
+        XCTAssertThrowsError(try screen.press(2, anyway: false), "a summary line has nowhere to be tapped")
     }
 
     func testASwitchIsFlippedAtItsControl() throws {

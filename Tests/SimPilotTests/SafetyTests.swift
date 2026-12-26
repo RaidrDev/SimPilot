@@ -16,10 +16,11 @@ private final class ScreenApp: SimulatorUI, @unchecked Sendable {
         let elements: [UIElement]
         let app: ScreenApp
 
-        func press(_ index: Int) throws { app.pressed.append(elements[index].label) }
-        func setText(_ text: String, at index: Int) throws {
+        func press(_ index: Int, anyway: Bool) throws { app.pressed.append(elements[index].label) }
+        func setText(_ text: String, at index: Int, anyway: Bool) throws -> String? {
             app.typed.append(text)
             app.elements[index].value = app.emptied ? "" : app.elements[index].secure == true ? "••••" : text
+            return nil
         }
         func scroll(_ direction: ScrollDirection, at index: Int?) throws {}
         func submit() throws {}
@@ -418,7 +419,7 @@ final class RunnerOwnershipTests: XCTestCase {
 
     private static func runner(of udid: String, token: String) -> @Sendable ([String: Any]) -> [String: Any] {
         { request in
-            ["udid": udid, "proof": RunnerEndpoint.proof(
+            ["version": RunnerEndpoint.version, "udid": udid, "proof": RunnerEndpoint.proof(
                 token: token, nonce: request["nonce"] as? String ?? "", udid: udid)]
         }
     }

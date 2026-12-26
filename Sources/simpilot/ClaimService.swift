@@ -92,14 +92,18 @@ struct ClaimService: Sendable {
         }
     }
 
-    /// Ends the claims that match, deleting the devices SimPilot had created for them.
+    /// Ends the claims that match, deleting the devices SimPilot had created for them. `stopping`
+    /// lets go of each one first: what still drives a simulator boots it again.
     @discardableResult
-    func release(where matches: @Sendable (Claim) -> Bool) async throws -> [Claim] {
+    func release(
+        stopping: @Sendable (String) -> Void = { _ in }, where matches: @Sendable (Claim) -> Bool
+    ) async throws -> [Claim] {
         try await registry.update { claims in
             let ending = claims.filter(matches)
             guard !ending.isEmpty else { return [] }
             let devices = try await service.devices()
             for claim in ending {
+                stopping(claim.udid)
                 if claim.temporary,
                    let device = devices.first(where: { $0.udid == claim.udid }),
                    device.name.hasPrefix(Self.temporaryPrefix) {
@@ -114,9 +118,9 @@ struct ClaimService: Sendable {
 
     /// Releases what was abandoned.
     @discardableResult
-    func collectGarbage() async throws -> [Claim] {
+    func collectGarbage(stopping: @Sendable (String) -> Void = { _ in }) async throws -> [Claim] {
         let date = now()
-        return try await release { $0.isStale(now: date) }
+        return try await release(stopping: stopping) { $0.isStale(now: date) }
     }
 
     /// By UDID, or by a name only one device has.

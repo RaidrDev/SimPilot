@@ -12,9 +12,14 @@ struct RunnerSimulatorUI: SimulatorUI {
     private let running = RunningApps()
 
     func prepare(_ device: SimDevice) async throws {
-        let (runner, fresh) = try await runners.start(on: device.udid)
-        // Starting the runner has already covered the app.
-        if !fresh { _ = try RunnerConnection.send(["command": "home"], to: runner) }
+        let (runner, _) = try await runners.start(on: device.udid)
+        // Some of the system's own processes always say they are in front, and hold nothing of ours.
+        let last = lastApp(device.udid)
+        let apps = try await runningApps(on: device.udid).filter { $0 == last || !$0.hasPrefix("com.apple.") }
+        let answer = try RunnerConnection.send(["command": "leave", "apps": apps], to: runner)
+        guard (try? JSONSerialization.jsonObject(with: answer) as? [String: Any])?["left"] as? Bool == true else {
+            throw StillInFront()
+        }
         // Time for the app to do what it does when a person leaves it, such as saving.
         try await Task.sleep(for: .seconds(1))
     }
@@ -77,8 +82,20 @@ struct RunnerScreen: UIScreen {
     /// Where an element is, in the simulator's points.
     struct Place: Decodable, Sendable {
         var x = 0.0, y = 0.0, width = 0.0, height = 0.0
-        /// Characters to delete before typing over a field.
-        var erase = 0
+        /// The element's number in the runner's reading, and the controls it is part of.
+        var node = 0
+        var within: [Int] = []
+        /// In a navigation bar, tab bar or toolbar.
+        var bar = false
+
+        func holds(_ x: Double, _ y: Double) -> Bool {
+            abs(x - self.x) <= width / 2 && abs(y - self.y) <= height / 2
+        }
+
+        func holds(_ other: Place) -> Bool {
+            holds(other.x - other.width / 2, other.y - other.height / 2)
+                && holds(other.x + other.width / 2, other.y + other.height / 2)
+        }
     }
 
     private struct Item: Decodable {
@@ -90,7 +107,9 @@ struct RunnerScreen: UIScreen {
         var selected: Bool?
         var secure: Bool?
         var x: Double?, y: Double?, width: Double?, height: Double?
-        var erase: Int?
+        var node: Int?
+        var within: [Int]?
+        var bar: Bool?
     }
 
     private struct Answer: Decodable {
@@ -114,7 +133,8 @@ struct RunnerScreen: UIScreen {
                       enabled: $0.enabled ?? true, selected: $0.selected ?? false, secure: $0.secure)
         }
         places = items.map {
-            Place(x: $0.x ?? 0, y: $0.y ?? 0, width: $0.width ?? 0, height: $0.height ?? 0, erase: $0.erase ?? 0)
+            Place(x: $0.x ?? 0, y: $0.y ?? 0, width: $0.width ?? 0, height: $0.height ?? 0,
+                  node: $0.node ?? 0, within: $0.within ?? [], bar: $0.bar ?? false)
         }
         self.runner = runner
     }
@@ -133,8 +153,32 @@ struct RunnerScreen: UIScreen {
         return (x, place.y)
     }
 
-    func press(_ index: Int) throws {
+    /// Another element on the spot where this one would be touched. XCTest lists elements in
+    /// reading order, not in the order they are drawn, so which one is on top can't be told: only
+    /// what is part of the other, lies under a bar or is a backdrop is ruled out.
+    func sharing(_ index: Int, at point: (x: Double, y: Double)) -> UIElement? {
+        let mine = places[index]
+        return elements.indices.first { other in
+            let theirs = places[other], kind = elements[other].kind
+            return other != index && ![.heading, .other].contains(kind)
+                && theirs.width > 0 && theirs.holds(point.x, point.y)
+                && !(theirs.node != 0 && mine.within.contains(theirs.node))
+                && !(mine.node != 0 && theirs.within.contains(mine.node))
+                && !(mine.bar && !theirs.bar)
+                && !(kind == .image && theirs.holds(mine))
+        }.map { elements[$0] }
+    }
+
+    private func refuseShared(_ index: Int, at point: (x: Double, y: Double), _ outcome: String) throws {
+        guard let other = sharing(index, at: point) else { return }
+        throw UIError(message: "\(other.description) shares the spot where \(elements[index].description) "
+            + "would be touched, and XCTest can't tell which is on top, \(outcome). `screenshot` shows it; "
+            + "if the one you want is on top, add --anyway.")
+    }
+
+    func press(_ index: Int, anyway: Bool) throws {
         let point = try touchPoint(index)
+        if !anyway { try refuseShared(index, at: point, "so it was not tapped") }
         let answer = try RunnerConnection.send(
             ["command": "tap", "x": point.x, "y": point.y, "label": elements[index].label], to: runner)
         try refuseCovered(answer, index, "so it was not tapped")
@@ -147,15 +191,32 @@ struct RunnerScreen: UIScreen {
         }
     }
 
-    func setText(_ text: String, at index: Int) throws {
+    func setText(_ text: String, at index: Int, anyway: Bool) throws -> String? {
         let place = try place(index)
+        // A tall text view takes the tap anywhere; a one-line field is only sure in its middle.
+        if !anyway { try refuseShared(index, at: (place.x, place.y), "so nothing was typed") }
         let answer = try RunnerConnection.send([
-            "command": "type", "text": text, "erase": place.erase,
-            "x": place.x + max(0, place.width / 2 - 8), "middleX": place.x,
-            // A tall text view ends at the bottom; a one-line field is only sure in its middle.
-            "y": place.y + (place.height > 60 ? place.height / 2 - 8 : 0),
+            "command": "type", "text": text, "anyway": anyway,
+            "x": place.x, "y": place.y, "endX": place.x + max(0, place.width / 2 - 8),
         ], to: runner)
         try refuseCovered(answer, index, "so nothing was typed")
+        guard let held = Self.mistyped(answer, text) else { return nil }
+        let message = "the field holds “\(held)”, not what was typed"
+        guard anyway else {
+            throw UIError(message: message + ". If the field rewrites what is typed, add --anyway.")
+        }
+        return "warning: " + message
+    }
+
+    /// What the field holds when it is not what was typed. A password field doesn't say.
+    static func mistyped(_ answer: Data, _ text: String) -> String? {
+        guard let object = try? JSONSerialization.jsonObject(with: answer) as? [String: Any],
+              var held = object["value"] as? String
+        else { return nil }
+        // An empty field shows its placeholder as its value.
+        if held == object["placeholder"] as? String, held != text { held = "" }
+        // A final line break only ends the editing of a one-line field.
+        return held == text || text.hasSuffix("\n") && held == text.dropLast() ? nil : held
     }
 
     func submit() throws {
@@ -189,6 +250,9 @@ struct RunnerEndpoint: Equatable, Sendable {
     let port: UInt16
     let token: String
 
+    /// A runner left running by another version would misread what is asked of it.
+    static let version = 2
+
     /// What only the runner holding `token` in the simulator `udid` can answer to `nonce`.
     static func proof(token: String, nonce: String, udid: String) -> String {
         let key = SymmetricKey(data: Data(token.utf8))
@@ -202,7 +266,7 @@ struct RunnerEndpoint: Equatable, Sendable {
         guard let data = try? RunnerConnection.send(["command": "ping", "nonce": nonce], port: port, seconds: seconds),
               let answer = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
         else { return false }
-        return answer["udid"] as? String == udid
+        return answer["udid"] as? String == udid && answer["version"] as? Int == Self.version
             && answer["proof"] as? String == Self.proof(token: token, nonce: nonce, udid: udid)
     }
 }
@@ -267,7 +331,7 @@ struct RunnerStore: Sendable {
 
     /// The simulator's runner, starting it if need be; `fresh` when it just started.
     func start(on udid: String) async throws -> (runner: RunnerEndpoint, fresh: Bool) {
-        // Its logs and results hold what was typed.
+        // Its token, and what XCTest keeps of a run, are nobody else's business.
         try PrivateFiles.folder(directory)
         if let runner = running(on: udid) { return (runner, false) }
 
@@ -284,10 +348,10 @@ struct RunnerStore: Sendable {
         let token = UUID().uuidString + UUID().uuidString
         try PrivateFiles.write(Data(token.utf8), to: file(udid, "token"))
         let log = file(udid, "log")
-        try? FileManager.default.removeItem(at: log)
+        for kind in ["log", "dd", "xcresult"] { try? FileManager.default.removeItem(at: file(udid, kind)) }
         let process = try Self.detached(
-            ["/usr/bin/xcrun", "xcodebuild", "test-without-building", "-xctestrun", testRun.path,
-             "-destination", "id=\(udid)"],
+            Self.command(testRun: testRun, udid: udid, port: portFile,
+                         derived: file(udid, "dd"), results: file(udid, "xcresult")),
             environment: ["TEST_RUNNER_SIMPILOT_PORT_FILE": portFile.path, "TEST_RUNNER_SIMPILOT_TOKEN": token],
             log: log)
         ProcessRecord.save(process, to: file(udid, "pid"))
@@ -307,6 +371,32 @@ struct RunnerStore: Sendable {
         throw UIError(message: "The runner did not start in the simulator. See \(log.path)")
     }
 
+    /// XCTest writes down what it types, passwords included: in its results and in its output.
+    /// Both go to the private folder, the output only until the runner answers, and the results
+    /// are deleted with it.
+    static func command(testRun: URL, udid: String, port: URL, derived: URL, results: URL) -> [String] {
+        quietAfterStart(
+            ["/usr/bin/xcrun", "xcodebuild", "test-without-building", "-xctestrun", testRun.path,
+             "-destination", "id=\(udid)", "-derivedDataPath", derived.path, "-resultBundlePath", results.path,
+             "-collect-test-diagnostics", "never"],
+            port: port, leftovers: [derived, results])
+    }
+
+    /// `command`, printing nothing once it has written its port, and leaving no `leftovers`.
+    static func quietAfterStart(_ command: [String], port: URL, leftovers: [URL]) -> [String] {
+        let script = #"""
+        port=$1 derived=$2 results=$3
+        shift 3
+        "$@" 2>&1 | { quiet=; while IFS= read -r line; do
+            [ -n "$quiet" ] && continue
+            if [ -e "$port" ]; then quiet=1; continue; fi
+            printf '%s\n' "$line"
+        done; }
+        rm -rf "$derived" "$results"
+        """#
+        return ["/bin/sh", "-c", script, "runner", port.path] + leftovers.map(\.path) + command
+    }
+
     /// Ends the runner of a simulator that is being given back.
     func stop(on udid: String) {
         if let runner = running(on: udid, seconds: 5) {
@@ -316,7 +406,7 @@ struct RunnerStore: Sendable {
         // xcodebuild takes minutes to notice on its own, more so once the simulator is deleted.
         // Only the one started here: others may be testing on the same simulator.
         ProcessRecord.kill(recordedIn: file(udid, "pid"))
-        for kind in ["port", "token", "pid", "log", "lock"] {
+        for kind in ["port", "token", "pid", "log", "lock", "dd", "xcresult"] {
             try? FileManager.default.removeItem(at: file(udid, kind))
         }
     }
@@ -456,7 +546,7 @@ struct RunnerStore: Sendable {
         defer { (arguments + entries).forEach { free($0) } }
         var process: pid_t = 0
         let result = posix_spawn(&process, command[0], &files, &attributes, arguments, entries)
-        guard result == 0 else { throw UIError(message: "Could not start \(command[1]) (\(result)).") }
+        guard result == 0 else { throw UIError(message: "Could not start \(command[0]) (\(result)).") }
         return process
     }
 }

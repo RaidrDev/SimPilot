@@ -42,8 +42,11 @@ enum ScrollDirection: String, Sendable {
 /// A screen read once, whose elements can still be acted on.
 protocol UIScreen: Sendable {
     var elements: [UIElement] { get }
-    func press(_ index: Int) throws
-    func setText(_ text: String, at index: Int) throws
+    /// `anyway`: even if another element shares the spot.
+    func press(_ index: Int, anyway: Bool) throws
+    /// Replaces the field's text and fails if it then holds something else; with `anyway`, that
+    /// is only the warning returned.
+    func setText(_ text: String, at index: Int, anyway: Bool) throws -> String?
     /// Presses the keyboard's return key, whatever it says.
     func submit() throws
     /// Scrolls the page that holds the element, or the screen's main scroll view.
@@ -68,7 +71,20 @@ protocol SimulatorUI: Sendable {
 
 extension SimulatorUI {
     func prepare(_ device: SimDevice) async throws {}
+    /// `prepare` before closing or launching an app. A runner that can't run doesn't stand in the
+    /// way; an app seen to stay in front does.
+    func leaveApp(on device: SimDevice) async throws {
+        do { try await prepare(device) }
+        catch let error as StillInFront { throw error }
+        catch {}
+    }
     func stop(udid: String) {}
+}
+
+/// The app could not be sent to the background, so closing it could lose what it has not saved.
+struct StillInFront: LocalizedError {
+    let errorDescription: String? = "The app stayed in front, so it was not closed: it may not have saved. "
+        + "Run the command again."
 }
 
 struct UIError: LocalizedError, Equatable {
