@@ -288,9 +288,9 @@ struct RunnerScreen: UIScreen {
         _ = try RunnerConnection.send(["command": "submit"], to: runner)
     }
 
-    func typedFieldIsThere() throws -> Bool {
-        let answer = try RunnerConnection.send(["command": "typed"], to: runner)
-        return (try? JSONSerialization.jsonObject(with: answer) as? [String: Any])?["there"] as? Bool == true
+    func submitTyped() throws -> Bool {
+        let answer = try RunnerConnection.send(["command": "submitTyped"], to: runner)
+        return (try? JSONSerialization.jsonObject(with: answer) as? [String: Any])?["pressed"] as? Bool == true
     }
 
     /// Drags across the element, or the middle of the screen: towards `direction`'s content.
@@ -321,7 +321,7 @@ struct RunnerEndpoint: Equatable, Sendable {
     let token: String
 
     /// A runner left running by another version would misread what is asked of it.
-    static let version = 4
+    static let version = 5
 
     /// What only the runner holding `token` in the simulator `udid` can answer to `nonce`.
     static func proof(token: String, nonce: String, udid: String) -> String {

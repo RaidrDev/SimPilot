@@ -213,7 +213,11 @@ private final class StubbornApp: SimulatorUI, @unchecked Sendable {
         }
         func scroll(_ direction: ScrollDirection, at index: Int?) throws {}
         func submit() throws { app.submitted += 1 }
-        func typedFieldIsThere() throws -> Bool { !(app.filled && app.leavesWhenFilled) }
+        func submitTyped() throws -> Bool {
+            if app.filled && app.leavesWhenFilled { return false }
+            try submit()
+            return true
+        }
     }
 
     func prepare(_ device: SimDevice, closing: String?) async throws { if staysInFront { throw StillInFront() } }
@@ -310,15 +314,26 @@ final class ReleaseFindingsTests: XCTestCase {
         let typed = await run("type", "Code", "123456", "--submit")
         XCTAssertEqual(typed.status, 0, typed.text)
         XCTAssertEqual(app.submitted, 0)
+        XCTAssertTrue(typed.text.contains("warning: return was not pressed"), typed.text)
         _ = await run("save", "s.flow")
         let text = try String(contentsOf: folder.appendingPathComponent("s.flow"), encoding: .utf8)
         XCTAssertTrue(text.hasSuffix("type Code 123456 --submit\n"), text)
     }
 
+    func testReturnNotPressedIsSaidAndDoGoesOn() async {
+        app.leavesWhenFilled = true
+        _ = await run("launch", "--bundle", "com.x")
+        let done = await run("do", "type Code 1 --submit", "expect Code")
+        XCTAssertEqual(done.status, 0, done.text)
+        XCTAssertTrue(done.text.contains("warning: return was not pressed"), done.text)
+        XCTAssertTrue(done.text.contains("(step 1)"), done.text)
+    }
+
     func testAFieldThatStaysIsSubmitted() async {
         _ = await run("launch", "--bundle", "com.x")
-        _ = await run("type", "Code", "123456", "--submit")
+        let typed = await run("type", "Code", "123456", "--submit")
         XCTAssertEqual(app.submitted, 1)
+        XCTAssertFalse(typed.text.contains("return was not pressed"), typed.text)
     }
 
     func testDoTakesAScreenshotPathAndAFlowDoesNot() async throws {

@@ -11,6 +11,9 @@ final class RunnerTests: XCTestCase {
     private var front: XCUIApplication?
     /// The field last typed in.
     private var typed: XCUIElement?
+    /// What it was known by and the app it was in, in case typing makes it anew.
+    private var typedIdentity: FieldIdentity?
+    private var typedApp: XCUIApplication?
 
     func testServe() throws {
         continueAfterFailure = true
@@ -83,7 +86,7 @@ final class RunnerTests: XCTestCase {
         let key = SymmetricKey(data: Data(token.utf8))
         let proof = HMAC<SHA256>.authenticationCode(for: Data("\(nonce)|\(udid)".utf8), using: key)
         // Raised with `RunnerEndpoint.version` when what is asked or answered changes.
-        return ["version": 4, "udid": udid, "proof": proof.map { String(format: "%02x", $0) }.joined()]
+        return ["version": 5, "udid": udid, "proof": proof.map { String(format: "%02x", $0) }.joined()]
     }
 
     private func handle(_ command: String, _ request: [String: Any]) -> [String: Any] {
@@ -102,9 +105,8 @@ final class RunnerTests: XCTestCase {
             point(number("x"), number("y")).tap()
         case "type":
             return type(request)
-        case "typed":
-            // Whether that very field is still there, whatever else took its place.
-            return ["there": front?.state == .runningForeground && typed?.exists == true]
+        case "submitTyped":
+            return ["pressed": submitTyped()]
         case "submit":
             guard let app = front, app.keyboards.firstMatch.exists else { return ["error": "No keyboard is showing."] }
             app.typeText("\n")
@@ -159,6 +161,8 @@ final class RunnerTests: XCTestCase {
             return ["error": "That field could not be read, so nothing was typed."]
         }
         typed = field
+        typedIdentity = Self.identity(of: before)
+        typedApp = app
         let placeholder = before.placeholderValue ?? ""
         let empty = { (value: String) in value.isEmpty || value == placeholder }
         // Selecting everything reaches text that doesn't fit, wherever the cursor is. The first
@@ -176,8 +180,12 @@ final class RunnerTests: XCTestCase {
             left = wait(for: field, in: app, until: empty)
             if left.map(empty) != false { break }
         }
-        // Gone before anything was typed, as a field that is made anew once empty.
-        guard let left, current(field, in: app) != nil else { return ["vanished": true] }
+        // Gone before anything was typed, as a field that is made anew once empty. With nothing to
+        // type, being empty is all that was asked.
+        guard let left, current(field, in: app) != nil else {
+            if text.isEmpty, let identity = typedIdentity, isEmptied(identity, in: app) { return [:] }
+            return ["vanished": true]
+        }
         if !empty(left), !rewrites { return ["error": "That field could not be emptied, so nothing was typed."] }
         app.typeText(text)
         // A password reads as dots: emptying it first is all that can be made sure of. A field that
@@ -186,6 +194,44 @@ final class RunnerTests: XCTestCase {
               let value = wait(for: field, in: app, until: { $0 == text || text.isEmpty && empty($0) })
         else { return [:] }
         return ["value": value, "placeholder": placeholder]
+    }
+
+    /// Presses return only if it goes to the field typed in, or to that field made anew: whatever
+    /// else took the focus, such as the next screen or an alert, must not get it.
+    private func submitTyped() -> Bool {
+        guard let app = typedApp, let field = typed, let identity = typedIdentity,
+              app.state == .runningForeground, app.keyboards.firstMatch.exists,
+              // The system's alert lies over the app, unless that alert is where it was typed.
+              app === springboard || !springboard.alerts.firstMatch.exists
+        else { return false }
+        // Under an alert of the app's own, only a field in the alert can take it.
+        let alert = app.alerts.firstMatch
+        let focused = (alert.exists ? alert : app).descendants(matching: .any)
+            .matching(NSPredicate(format: "hasKeyboardFocus == true"))
+            .allElementsBoundByIndex.compactMap { try? $0.snapshot() }
+            .map { (identity: Self.identity(of: $0), frame: $0.frame) }
+        guard identity.takesReturn(at: field.exists ? field.frame : nil, focused: focused) else { return false }
+        app.typeText("\n")
+        return true
+    }
+
+    /// Whether the field that left when emptied is back, empty; it may take a moment.
+    private func isEmptied(_ identity: FieldIdentity, in app: XCUIApplication) -> Bool {
+        let end = Date().addingTimeInterval(1)
+        repeat {
+            guard app.state == .runningForeground else { return false }
+            let found = fields().compactMap { try? $0.snapshot() }.map {
+                let value = Self.value(of: $0)
+                return (identity: Self.identity(of: $0), empty: value.isEmpty || value == $0.placeholderValue)
+            }
+            if identity.isEmptied(among: found) { return true }
+            Thread.sleep(forTimeInterval: 0.1)
+        } while Date() < end
+        return false
+    }
+
+    private static func identity(of field: any XCUIElementSnapshot) -> FieldIdentity {
+        FieldIdentity(identifier: field.identifier, label: field.label, placeholder: field.placeholderValue)
     }
 
     /// The field as it is now; nil once it or the app is gone. Asking a missing element for its

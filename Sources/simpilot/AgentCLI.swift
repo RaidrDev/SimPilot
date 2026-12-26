@@ -55,9 +55,10 @@ struct AgentCLI: Sendable {
     `scroll down`, `swipe left "Milk"`, `do 'tap Add' 'type Name Milk' 'tap Save'`, `wait "Welcome"`, `look`. `launch --fresh` starts from a clean install.
        `tap` and `type` refuse a spot that another element shares: look at a `screenshot`, and add \
     `--anyway` if yours is on top. `type` fails if the field then holds something else; \
-    `--allow-rewrite` is for fields that reformat. What says nothing to accessibility (a plain \
-    color or background) can't be seen, and a button hidden under a full-screen list is taken for one \
-    floating over it: check what a tap should have done with `expect`.
+    `--allow-rewrite` is for fields that reformat. `--submit` warns instead of pressing return when \
+    the keyboard has left the field (an alert, another screen). What says nothing to accessibility (a plain \
+    color or background) can't be seen, and a button hidden under a full-screen list (90 % of the \
+    screen's width and height or more counts, panels included) is taken for one floating over it: check what a tap should have done with `expect`.
        If the app crashes, the command fails and prints the fatal error.
        `simpilot logs` shows what the app itself logged.
     4. Keep what you verified as a test: check it as you go with `simpilot expect "Welcome"` or \
