@@ -35,6 +35,7 @@ extension AgentCLI {
         let driver = try driver()
         let output: [String]
         var step: [String]?
+        var warning: String?
 
         switch command {
         case "look":
@@ -60,7 +61,7 @@ extension AgentCLI {
             try await checkAlive(session, on: device)
             output = ["ok"]
             session.seen = elements
-            step = Self.stepWords("expect", [target], (gone ? ["--gone"] : []) + (value.map { ["--value", $0] } ?? [])
+            step = Self.stepWords("expect", [target], (gone ? ["--gone"] : []) + (value.map { Self.option("value", $0) } ?? [])
                 + (state.map { [$0] } ?? []) + (partial ? ["--partial"] : []))
         case "wait":
             let target = try arguments.required(1, "what to wait for")
@@ -98,8 +99,9 @@ extension AgentCLI {
                 let element = before.elements[found]
                 guard element.enabled else { throw UIError(message: "\(element.description) can't be tapped.") }
                 step = Self.stepWords("tap", [Self.selector(found, in: before.elements)],
-                                      arguments.flag("if-present") ? ["--if-present"] : [])
-                try before.press(found)
+                                      (arguments.flag("if-present") ? ["--if-present"] : [])
+                                          + (arguments.flag("anyway") ? ["--anyway"] : []))
+                try before.press(found, anyway: arguments.flag("anyway"))
             case "type":
                 let target = try arguments.required(1, "the field")
                 let text = try arguments.required(2, "the text")
@@ -118,12 +120,24 @@ extension AgentCLI {
                 }
                 let recorded = secret == nil && field.secure == true
                     ? "${\(FlowFile.secretName(for: selector, after: session.steps))}" : text
-                step = Self.stepWords("type", [selector, recorded], arguments.flag("submit") ? ["--submit"] : [])
-                try before.setText(secret ?? text, at: found)
+                step = Self.stepWords("type", [selector, recorded],
+                                      ["submit", "anyway", "allow-rewrite"].filter(arguments.flag).map { "--" + $0 })
+                do {
+                    warning = try before.setText(
+                        secret ?? text, at: found, anyway: arguments.flag("anyway"),
+                        rewrites: arguments.flag("allow-rewrite"))
+                } catch {
+                    // A field may be missing because the whole app is.
+                    try await checkAlive(session, on: device)
+                    throw error
+                }
                 if arguments.flag("submit") {
                     // The keyboard takes a moment to come up.
                     _ = try await driver.settled(device)
-                    try await driver.ui.screen(of: device).submit()
+                    // A field that left when filled, such as a code, has nothing to submit: return
+                    // would go to whatever took its place.
+                    let typed = try await driver.ui.screen(of: device)
+                    if try typed.typedFieldIsThere() { try typed.submit() }
                 }
             case "swipe":
                 // Named after the finger; scrolling is named after where the content goes.
@@ -152,13 +166,14 @@ extension AgentCLI {
                     before = try await driver.ui.screen(of: device)
                 }
                 try before.scroll(direction, at: index)
-                step = ["scroll", name] + (index.map { ["--in", Self.selector($0, in: before.elements)] } ?? [])
+                step = ["scroll", name] + (index.map {
+                    Self.option("in", Self.selector($0, in: before.elements))
+                } ?? [])
             }
             try await pause(.milliseconds(100))
             let after = try await driver.settled(device)
             try await checkAlive(session, on: device, inFront: after.app)
-            output = UIDriver.changes(from: before.elements, to: after.elements)
-                + Self.mistyped(command, arguments, before: before.elements, after: after.elements)
+            output = UIDriver.changes(from: before.elements, to: after.elements) + [warning].compactMap { $0 }
             session.seen = after.elements
         }
         if let step { session.steps.append(step) }
@@ -166,25 +181,14 @@ extension AgentCLI {
         return output.joined(separator: "\n")
     }
 
-    /// A field may reformat or refuse what is typed; say so rather than let it pass for typed.
-    private static func mistyped(
-        _ command: String, _ arguments: CLIArguments, before: [UIElement], after: [UIElement]
-    ) -> [String] {
-        guard command == "type", !arguments.flag("submit"), let target = arguments.word(1),
-              let text = arguments.word(2),
-              let was = try? UIDriver.resolve(target, in: before, seen: before, match: .acting),
-              before[was].secure != true,
-              let now = try? UIDriver.resolve("@\(was + 1)", in: after, seen: before),
-              after[now].value != text,
-              // A text that is also the placeholder reads as an empty field.
-              !(after[now].value.isEmpty && after[now].label == text)
-        else { return [] }
-        return ["warning: the field holds “\(after[now].value)”, not what was typed"]
-    }
-
     /// A step as `run` will read it: words that start with dashes only survive after `--`.
     static func stepWords(_ command: String, _ words: [String], _ options: [String] = []) -> [String] {
         words.contains { $0.hasPrefix("--") } ? [command] + options + ["--"] + words : [command] + words + options
+    }
+
+    /// An option and its value, in one word when the value would pass for another option.
+    static func option(_ name: String, _ value: String) -> [String] {
+        value.hasPrefix("--") ? ["--\(name)=\(value)"] : ["--\(name)", value]
     }
 
     /// The steadiest way to name an element again: its identifier, else its label.
@@ -311,24 +315,32 @@ extension AgentCLI {
         }
         let steps = try FlowFile.steps(lines.joined(separator: "\n"))
         guard !steps.isEmpty else { throw UsageError(message: "Give the steps: do 'tap Add' 'tap Save'.") }
-        try check(steps)
+        try check(steps, fromFile: false)
         let before = sessions.load(device.udid).seen
+        var warnings: [String] = []
         for (position, step) in steps.enumerated() {
             let output = try await runStep(step, arguments, on: device)
             guard output.status == 0 else {
-                return FlowOutcome(text: "stopped at step \(position + 1) of \(steps.count): "
-                    + "\(FlowFile.line(step.words))\n\(output.message)", passed: false)
+                return FlowOutcome(text: (["stopped at step \(position + 1) of \(steps.count): "
+                    + "\(FlowFile.line(step.words))", output.message] + warnings).joined(separator: "\n"), passed: false)
             }
+            warnings += Self.warnings(in: output, step: position + 1)
         }
         let after = sessions.load(device.udid).seen
         return FlowOutcome(
-            text: (["done: \(steps.count) steps"] + UIDriver.changes(from: before, to: after)).joined(separator: "\n"),
+            text: (["done: \(steps.count) steps"] + UIDriver.changes(from: before, to: after) + warnings)
+                .joined(separator: "\n"),
             passed: true)
+    }
+
+    /// What a step passed with but said to watch out for.
+    private static func warnings(in output: Output, step: Int) -> [String] {
+        output.text.split(separator: "\n").filter { $0.hasPrefix("warning: ") }.map { "\($0) (step \(step))" }
     }
 
     /// Everything that can be refused is, before the first step runs: stopping halfway leaves
     /// the app half driven.
-    private func check(_ steps: [(number: Int, words: [String])]) throws {
+    private func check(_ steps: [(number: Int, words: [String])], fromFile: Bool) throws {
         var missing: [String] = []
         for step in steps {
             // The command goes first, so that no option hides which one it is.
@@ -336,15 +348,16 @@ extension AgentCLI {
                 throw UsageError(message: "A step starts with its command (line \(step.number)).")
             }
             // Which simulator, and whether to overrule its owner, is for whoever runs the steps to say.
-            let options = step.words.prefix { $0 != "--" }
-            if let banned = options.first(where: { $0 == "--force" || $0 == "--device" }) {
+            // Asked of the parsed words, so that no spelling (`--device=X`) gets past.
+            let parsed = try CLIArguments(step.words)
+            if let banned = parsed.flag("force") ? "--force" : parsed["device"] != nil ? "--device" : nil {
                 throw UsageError(message: "“\(banned)” can't be part of a step (line \(step.number)).")
             }
             if ["claim", "release", "gc", "run", "save", "shots", "uninstall", "up", "do"].contains(command) {
                 throw UsageError(message: "“\(command)” can't be one of several steps (line \(step.number)).")
             }
-            // A plain name: whatever it says, it ends up in a new folder of the report.
-            if command == "screenshot" {
+            // In a flow, a plain name: whatever it says, it ends up in a new folder of the report.
+            if command == "screenshot", fromFile {
                 guard step.words.count == 2, !step.words[1].hasPrefix("."), !step.words[1].contains("/") else {
                     throw UsageError(message: "A flow's screenshot takes a plain file name, without folders "
                         + "(line \(step.number)).")
@@ -443,18 +456,20 @@ extension AgentCLI {
     /// Runs each line as a command, stopping at the first that fails.
     func runFlow(_ arguments: CLIArguments, on device: SimDevice) async throws -> FlowOutcome {
         let file = url(try arguments.required(1, "a flow file"))
-        let steps = try FlowFile.steps(String(contentsOf: file, encoding: .utf8))
-        guard !steps.isEmpty else { throw UsageError(message: "\(file.lastPathComponent) has no steps.") }
+        let text = try String(contentsOf: file, encoding: .utf8)
         let language = arguments["lang"]
         let report = arguments["report"].map(url)
         if let report { try FileManager.default.createDirectory(at: report, withIntermediateDirectories: true) }
 
         // Before anything runs, and leaving no earlier verdict behind in the report.
+        let steps: [(number: Int, words: [String])]
         do {
-            try check(steps)
-        } catch let error as UsageError {
+            steps = try FlowFile.steps(text)
+            guard !steps.isEmpty else { throw UsageError(message: "\(file.lastPathComponent) has no steps.") }
+            try check(steps, fromFile: true)
+        } catch {
             if let report {
-                try "# \(file.lastPathComponent): failed\n\nNothing was run. \(error.message)\n"
+                try "# \(file.lastPathComponent): failed\n\nNothing was run. \(error.localizedDescription)\n"
                     .write(to: report.appendingPathComponent("report.md"), atomically: true, encoding: .utf8)
             }
             throw error
@@ -462,6 +477,7 @@ extension AgentCLI {
 
         var rows: [String] = []
         var failure: String?
+        var warned: [String] = []
         var skipped = 0
         // Screenshots go to a new folder of the report, so a flow can't replace a file.
         var shots: URL?
@@ -488,6 +504,9 @@ extension AgentCLI {
                     row += "\n\n   <img src=\"\(image)\" width=\"220\">\n"
                 }
             }
+            let warnings = Self.warnings(in: output, step: position + 1)
+            warned += warnings
+            for warning in warnings { row += "\n\n   ⚠️ \(warning)" }
             if output.status != 0 {
                 row += "\n\n```\n\(output.message)\n```"
                 failure = "failed at line \(step.number): \(FlowFile.line(step.words))\n\(output.message)"
@@ -499,6 +518,7 @@ extension AgentCLI {
         }
         var lines = ["\(failure == nil ? "passed" : "stopped"): \(rows.count) of \(steps.count) steps"]
         if let failure { lines.append(failure) }
+        lines += warned
         if skipped > 0 { lines.append("\(skipped) screenshot(s) skipped: run with --report to keep them.") }
         if let report {
             let title = "# \(file.lastPathComponent): \(failure == nil ? "passed" : "failed")"

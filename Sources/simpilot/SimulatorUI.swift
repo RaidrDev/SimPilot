@@ -42,10 +42,15 @@ enum ScrollDirection: String, Sendable {
 /// A screen read once, whose elements can still be acted on.
 protocol UIScreen: Sendable {
     var elements: [UIElement] { get }
-    func press(_ index: Int) throws
-    func setText(_ text: String, at index: Int) throws
+    /// `anyway`: even if another element shares the spot.
+    func press(_ index: Int, anyway: Bool) throws
+    /// Replaces the field's text and fails if it then holds something else; with `rewrites`, that
+    /// is only the warning returned.
+    func setText(_ text: String, at index: Int, anyway: Bool, rewrites: Bool) throws -> String?
     /// Presses the keyboard's return key, whatever it says.
     func submit() throws
+    /// Whether the very field last typed in is still there.
+    func typedFieldIsThere() throws -> Bool
     /// Scrolls the page that holds the element, or the screen's main scroll view.
     func scroll(_ direction: ScrollDirection, at index: Int?) throws
     /// The bundle the screen belongs to, when known; empty otherwise.
@@ -54,21 +59,35 @@ protocol UIScreen: Sendable {
 
 extension UIScreen {
     var app: String { "" }
+    func typedFieldIsThere() throws -> Bool { true }
 }
 
 /// Reads simulators' screens. Behind a protocol so tests need no Simulator.
 protocol SimulatorUI: Sendable {
     /// Gets ready before an app is closed or launched: starts what reads the screen, and leaves
     /// the app in front the way a person would, so it isn't killed with work unsaved.
-    func prepare(_ device: SimDevice) async throws
+    func prepare(_ device: SimDevice, closing: String?) async throws
     func screen(of device: SimDevice) async throws -> UIScreen
     /// Lets go of a simulator that is being given back.
     func stop(udid: String)
 }
 
 extension SimulatorUI {
-    func prepare(_ device: SimDevice) async throws {}
+    func prepare(_ device: SimDevice, closing: String?) async throws {}
+    /// `prepare` before closing or launching an app. A runner that can't run doesn't stand in the
+    /// way; an app seen to stay in front does.
+    func leaveApp(_ closing: String?, on device: SimDevice) async throws {
+        do { try await prepare(device, closing: closing) }
+        catch let error as StillInFront { throw error }
+        catch {}
+    }
     func stop(udid: String) {}
+}
+
+/// The app could not be sent to the background, so closing it could lose what it has not saved.
+struct StillInFront: LocalizedError {
+    let errorDescription: String? = "The app stayed in front, so it was not closed: it may not have saved. "
+        + "Run the command again."
 }
 
 struct UIError: LocalizedError, Equatable {

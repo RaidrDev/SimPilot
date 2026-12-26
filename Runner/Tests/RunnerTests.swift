@@ -9,6 +9,8 @@ final class RunnerTests: XCTestCase {
     private let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
     /// What the last screen came from: points are relative to it.
     private var front: XCUIApplication?
+    /// The field last typed in.
+    private var typed: XCUIElement?
 
     func testServe() throws {
         continueAfterFailure = true
@@ -80,7 +82,8 @@ final class RunnerTests: XCTestCase {
     private static func identity(token: String, nonce: String, udid: String) -> [String: Any] {
         let key = SymmetricKey(data: Data(token.utf8))
         let proof = HMAC<SHA256>.authenticationCode(for: Data("\(nonce)|\(udid)".utf8), using: key)
-        return ["udid": udid, "proof": proof.map { String(format: "%02x", $0) }.joined()]
+        // Raised with `RunnerEndpoint.version` when what is asked or answered changes.
+        return ["version": 4, "udid": udid, "proof": proof.map { String(format: "%02x", $0) }.joined()]
     }
 
     private func handle(_ command: String, _ request: [String: Any]) -> [String: Any] {
@@ -98,33 +101,18 @@ final class RunnerTests: XCTestCase {
             if isCovered(request["label"] as? String ?? "", at: place) { return ["covered": true] }
             point(number("x"), number("y")).tap()
         case "type":
-            let ends = [CGPoint(x: number("x"), y: number("y")), CGPoint(x: number("middleX"), y: number("y"))]
-            // Tapping a covered field would press whatever lies on it.
-            if isFieldCovered(at: ends[1]) { return ["covered": true] }
-            // Held on to as itself: the form may move when the keyboard comes up.
-            let field = fields().first { $0.frame.contains(ends[1]) }
-            // Tapping near the far end leaves the cursor after the last character. Some fields
-            // only take focus where their text is, so the middle is tried next.
-            point(number("x"), number("y")).tap()
-            if !keyboard(within: 1) { point(number("middleX"), number("y")).tap() }
-            let erase = String(repeating: XCUIKeyboardKey.delete.rawValue, count: Int(number("erase")))
-            let text = erase + (request["text"] as? String ?? "")
-            guard let app = front, keyboard(within: 3) else {
-                return ["error": "No keyboard came up: is that a text field?"]
-            }
-            // The keyboard may still belong to the field typed in before.
-            if !hasFocus(field, tappedAt: ends) {
-                return ["error": "That field did not take the focus, so nothing was typed."]
-            }
-            app.typeText(text)
+            return type(request)
+        case "typed":
+            // Whether that very field is still there, whatever else took its place.
+            return ["there": front?.state == .runningForeground && typed?.exists == true]
         case "submit":
             guard let app = front, app.keyboards.firstMatch.exists else { return ["error": "No keyboard is showing."] }
             app.typeText("\n")
         case "drag":
             point(number("x"), number("y"))
                 .press(forDuration: 0.05, thenDragTo: point(number("toX"), number("toY")))
-        case "home":
-            XCUIDevice.shared.press(.home)
+        case "leave":
+            return ["left": leave(request["apps"] as? [String] ?? [])]
         case "ping", "quit":
             break
         default:
@@ -140,6 +128,116 @@ final class RunnerTests: XCTestCase {
         let here = named.allElementsBoundByIndex.filter { $0.frame.contains(place) }
         // The same words may name a control and the text inside it: one that can be hit will do.
         return !here.isEmpty && !here.contains(where: \.isHittable)
+    }
+
+    /// Empties the field, types, and answers with what it then holds, unless it is a password.
+    private func type(_ request: [String: Any]) -> [String: Any] {
+        let number = { (key: String) in (request[key] as? NSNumber)?.doubleValue ?? 0 }
+        let middle = CGPoint(x: number("x"), y: number("y"))
+        let end = CGPoint(x: number("endX"), y: number("y"))
+        let text = request["text"] as? String ?? ""
+        let rewrites = request["rewrites"] as? Bool == true
+        // Tapping a covered field would press whatever lies on it.
+        if isFieldCovered(at: middle) { return ["covered": true] }
+        // Held on to as itself: the form may move when the keyboard comes up.
+        let field = fields().first { $0.frame.contains(middle) }
+        func tap(_ place: CGPoint) {
+            (front ?? springboard).coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: place.x, dy: place.y)).tap()
+        }
+        tap(middle)
+        // Some fields only take focus where their text is.
+        if !keyboard(within: 1) { tap(end) }
+        guard let app = front, keyboard(within: 3) else {
+            return ["error": "No keyboard came up: is that a text field, or does something lie on top of it?"]
+        }
+        // The keyboard may still belong to the field typed in before.
+        if !hasFocus(field, tappedAt: [middle, end]) {
+            return ["error": "That field did not take the focus, so nothing was typed."]
+        }
+        guard let field, let before = current(field, in: app) else {
+            return ["error": "That field could not be read, so nothing was typed."]
+        }
+        typed = field
+        let placeholder = before.placeholderValue ?? ""
+        let empty = { (value: String) in value.isEmpty || value == placeholder }
+        // Selecting everything reaches text that doesn't fit, wherever the cursor is. The first
+        // shortcut after a screen appears is sometimes ignored, and a few fields always ignore it:
+        // for those, to the end of the text and back.
+        var left: String? = Self.value(of: before)
+        for attempt in 0..<3 {
+            if attempt < 2 {
+                app.typeKey("a", modifierFlags: .command)
+                app.typeText(XCUIKeyboardKey.delete.rawValue)
+            } else {
+                app.typeKey(.downArrow, modifierFlags: .command)
+                app.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: left?.count ?? 0))
+            }
+            left = wait(for: field, in: app, until: empty)
+            if left.map(empty) != false { break }
+        }
+        // Gone before anything was typed, as a field that is made anew once empty.
+        guard let left, current(field, in: app) != nil else { return ["vanished": true] }
+        if !empty(left), !rewrites { return ["error": "That field could not be emptied, so nothing was typed."] }
+        app.typeText(text)
+        // A password reads as dots: emptying it first is all that can be made sure of. A field that
+        // took the app somewhere else when filled, such as a code, has nothing to read either.
+        guard before.elementType != .secureTextField,
+              let value = wait(for: field, in: app, until: { $0 == text || text.isEmpty && empty($0) })
+        else { return [:] }
+        return ["value": value, "placeholder": placeholder]
+    }
+
+    /// The field as it is now; nil once it or the app is gone. Asking a missing element for its
+    /// value fails the test, and with it the runner.
+    private func current(_ field: XCUIElement, in app: XCUIApplication) -> (any XCUIElementSnapshot)? {
+        guard app.state == .runningForeground, field.exists else { return nil }
+        return try? field.snapshot()
+    }
+
+    private static func value(of field: any XCUIElementSnapshot) -> String {
+        field.value.map { "\($0)" } ?? ""
+    }
+
+    /// The field's text once `done`, or after a second; nil once there is no field to read.
+    private func wait(for field: XCUIElement, in app: XCUIApplication, until done: (String) -> Bool) -> String? {
+        let deadline = Date().addingTimeInterval(1)
+        while true {
+            guard let now = current(field, in: app) else { return nil }
+            let value = Self.value(of: now)
+            if done(value) || Date() >= deadline { return value }
+            Thread.sleep(forTimeInterval: 0.1)
+        }
+    }
+
+    /// Sends each app to the background the way a person would, so it saves what it has. Right
+    /// after it starts, XCTest doesn't yet know which app is in front, so each is brought there
+    /// first and then seen to reach the background. Pressing home is sometimes ignored then;
+    /// bringing the home screen forward does the same.
+    private func leave(_ apps: [String]) -> Bool {
+        apps.allSatisfy { bundle in
+            let app = XCUIApplication(bundleIdentifier: bundle)
+            // Not running is as good: there is nothing left to save.
+            func left() -> Bool {
+                let end = Date().addingTimeInterval(2)
+                repeat {
+                    if [.runningBackground, .runningBackgroundSuspended, .notRunning].contains(app.state) {
+                        return true
+                    }
+                    Thread.sleep(forTimeInterval: 0.1)
+                } while Date() < end
+                return false
+            }
+            for _ in 0..<2 {
+                app.activate()
+                guard app.wait(for: .runningForeground, timeout: 5) else { continue }
+                XCUIDevice.shared.press(.home)
+                if left() { return true }
+                springboard.activate()
+                if left() { return true }
+            }
+            return false
+        }
     }
 
     private func fields() -> [XCUIElement] {
@@ -203,7 +301,8 @@ final class RunnerTests: XCTestCase {
         guard let snapshot = try? root.snapshot() else { return ["error": "The screen could not be read."] }
         var reader = Reader(screen: source.frame)
         reader.read(snapshot)
-        return ["app": app, "elements": reader.elements]
+        return ["app": app, "elements": reader.elements,
+                "screen": [Double(source.frame.width), Double(source.frame.height)]]
     }
 }
 
@@ -212,25 +311,35 @@ private struct Reader {
     let screen: CGRect
     var elements: [[String: Any]] = []
     private var keyboardTop = CGFloat.infinity
+    private var count = 0
 
     init(screen: CGRect) {
         self.screen = screen
     }
 
     mutating func read(_ root: any XCUIElementSnapshot) {
-        keyboardTop = Self.keyboard(in: root)?.frame.minY ?? .infinity
-        walk(root, inControl: false)
+        // The strip of word suggestions above the keyboard covers as much as the keyboard does.
+        keyboardTop = [Self.find(root) { $0.elementType == .keyboard },
+                       Self.find(root) { $0.identifier == "SystemInputAssistantView" }]
+            .compactMap { $0?.frame }.filter { $0.height > 0 }.map(\.minY).min() ?? .infinity
+        walk(root, within: [], inBar: false, panes: [], pane: nil)
         if keyboardTop != .infinity {
             elements.append(["kind": "other", "label": "keyboard shown"])
         }
     }
 
-    private static func keyboard(in node: any XCUIElementSnapshot) -> (any XCUIElementSnapshot)? {
-        if node.elementType == .keyboard { return node }
-        return node.children.lazy.compactMap(keyboard).first
+    private static func find(
+        _ node: any XCUIElementSnapshot, where matches: @escaping (any XCUIElementSnapshot) -> Bool
+    ) -> (any XCUIElementSnapshot)? {
+        if matches(node) { return node }
+        return node.children.lazy.compactMap { find($0, where: matches) }.first
     }
 
-    private mutating func walk(_ node: any XCUIElementSnapshot, inControl: Bool) {
+    /// `within`: the controls the node is part of. `inBar`: bars are drawn over what scrolls.
+    /// `panes`: the scrolling containers it is in, the innermost of which is `pane`.
+    private mutating func walk(
+        _ node: any XCUIElementSnapshot, within: [Int], inBar: Bool, panes: [Int], pane: CGRect?
+    ) {
         // The keyboard and the word suggestions above it: typing doesn't go through them.
         if node.elementType == .keyboard || node.identifier == "SystemInputAssistantView" { return }
         let kind: String = switch node.elementType {
@@ -244,13 +353,22 @@ private struct Reader {
         default: "other"
         }
         let control = ["button", "field", "switch", "slider"].contains(kind)
-        add(node, kind: kind, control: control, inControl: inControl)
+        count += 1
+        let number = count
+        let bar = inBar || [.navigationBar, .tabBar, .toolbar].contains(node.elementType)
+        add(node, kind: kind, control: control, number: number, within: within, inBar: bar, panes: panes, pane: pane)
+        let scrolls = [.scrollView, .table, .collectionView].contains(node.elementType)
         for child in node.children {
-            walk(child, inControl: inControl || control)
+            walk(child, within: control ? within + [number] : within, inBar: bar,
+                 panes: scrolls ? panes + [number] : panes, pane: scrolls ? node.frame : pane)
         }
     }
 
-    private mutating func add(_ node: any XCUIElementSnapshot, kind: String, control: Bool, inControl: Bool) {
+    private mutating func add(
+        _ node: any XCUIElementSnapshot, kind: String, control: Bool, number: Int, within: [Int], inBar: Bool,
+        panes: [Int], pane: CGRect?
+    ) {
+        let inControl = !within.isEmpty
         let frame = node.frame
         let centre = CGPoint(x: frame.midX, y: frame.midY)
         // Off screen, or under the keyboard: it can't be touched.
@@ -266,12 +384,10 @@ private struct Reader {
         let identifier = node.identifier
         // An unnamed navigation bar is identified by a class name, which means nothing.
         if kind == "heading", label.isEmpty, !identifier.hasPrefix("_Tt") { label = identifier }
-        var erase = 0
         if kind == "field" {
             // A field is known by its placeholder, which an empty one also reports as its value.
             let placeholder = node.placeholderValue ?? ""
             if value == placeholder { value = "" }
-            erase = value.count
             if label.isEmpty { label = placeholder }
         }
         if label == value, kind != "field" { value = "" }
@@ -308,7 +424,12 @@ private struct Reader {
             "kind": kind, "label": label, "value": value,
             "identifier": borrowed || identifier == "AdditionalDimmingOverlay" || identifier.hasPrefix("_Tt")
                 ? "" : identifier,
-            "enabled": node.isEnabled, "selected": node.isSelected, "erase": erase,
+            "enabled": node.isEnabled, "selected": node.isSelected,
+            "node": number, "within": within, "bar": inBar, "panes": panes,
+            "pane": pane.map { [Double($0.minX), Double($0.minY), Double($0.width), Double($0.height)] } ?? [],
+            // Something with a name and nothing in it can be a veil; the region that dismisses a
+            // popover lies behind it.
+            "leaf": node.children.isEmpty && identifier != "PopoverDismissRegion",
             "secure": node.elementType == .secureTextField,
             "x": Double(centre.x), "y": Double(centre.y),
             "width": Double(frame.width), "height": Double(frame.height),

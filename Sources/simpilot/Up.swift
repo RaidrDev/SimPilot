@@ -126,7 +126,7 @@ extension AgentCLI {
         }
 
         let service = claims.service
-        if device.isBooted { try? await ui?.prepare(device) }
+        if device.isBooted { try await ui?.leaveApp(product.bundle, on: device) }
         await service.terminate(product.bundle, on: device.udid)
         if arguments.flag("fresh") { try? await service.uninstall(product.bundle, on: device.udid) }
         try await service.install(product.path, on: device.udid)
