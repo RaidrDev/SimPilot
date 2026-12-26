@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		184FA4D27F1EC21604FF3615 /* RunnerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 484BF69A23FF170CE21BEE09 /* RunnerTests.swift */; };
 		8B919FEFED6A79E715B903E0 /* HostApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2608A6721937E7A9C8B0940B /* HostApp.swift */; };
+		E9B84ED97D2097F61C7A0CB0 /* Fields.swift in Sources */ = {isa = PBXBuildFile; fileRef = 936FF4F1E80780AAF9495136 /* Fields.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -25,6 +26,7 @@
 		0AA1FAB9D35CA269AF0B9FF7 /* Host.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Host.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		2608A6721937E7A9C8B0940B /* HostApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostApp.swift; sourceTree = "<group>"; };
 		484BF69A23FF170CE21BEE09 /* RunnerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunnerTests.swift; sourceTree = "<group>"; };
+		936FF4F1E80780AAF9495136 /* Fields.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Fields.swift; sourceTree = "<group>"; };
 		C13609F733486FA7AFAC9E62 /* Runner.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = Runner.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -49,6 +51,7 @@
 		DFCA2617C8CEE76A8BA6B46D /* Tests */ = {
 			isa = PBXGroup;
 			children = (
+				936FF4F1E80780AAF9495136 /* Fields.swift */,
 				484BF69A23FF170CE21BEE09 /* RunnerTests.swift */,
 			);
 			path = Tests;
@@ -140,6 +143,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				E9B84ED97D2097F61C7A0CB0 /* Fields.swift in Sources */,
 				184FA4D27F1EC21604FF3615 /* RunnerTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

@@ -35,7 +35,7 @@ extension AgentCLI {
         let driver = try driver()
         let output: [String]
         var step: [String]?
-        var warning: String?
+        var warnings: [String] = []
 
         switch command {
         case "look":
@@ -123,9 +123,10 @@ extension AgentCLI {
                 step = Self.stepWords("type", [selector, recorded],
                                       ["submit", "anyway", "allow-rewrite"].filter(arguments.flag).map { "--" + $0 })
                 do {
-                    warning = try before.setText(
+                    let warning = try before.setText(
                         secret ?? text, at: found, anyway: arguments.flag("anyway"),
                         rewrites: arguments.flag("allow-rewrite"))
+                    warnings += [warning].compactMap { $0 }
                 } catch {
                     // A field may be missing because the whole app is.
                     try await checkAlive(session, on: device)
@@ -134,10 +135,12 @@ extension AgentCLI {
                 if arguments.flag("submit") {
                     // The keyboard takes a moment to come up.
                     _ = try await driver.settled(device)
-                    // A field that left when filled, such as a code, has nothing to submit: return
-                    // would go to whatever took its place.
-                    let typed = try await driver.ui.screen(of: device)
-                    if try typed.typedFieldIsThere() { try typed.submit() }
+                    // Return must not go to whatever took the keyboard: an alert, or the next
+                    // screen of a field that leaves when filled, such as a code.
+                    if try await !driver.ui.screen(of: device).submitTyped() {
+                        warnings.append("warning: return was not pressed: the keyboard is no longer on "
+                            + "the field typed in. `look` shows what is there now.")
+                    }
                 }
             case "swipe":
                 // Named after the finger; scrolling is named after where the content goes.
@@ -173,7 +176,7 @@ extension AgentCLI {
             try await pause(.milliseconds(100))
             let after = try await driver.settled(device)
             try await checkAlive(session, on: device, inFront: after.app)
-            output = UIDriver.changes(from: before.elements, to: after.elements) + [warning].compactMap { $0 }
+            output = UIDriver.changes(from: before.elements, to: after.elements) + warnings
             session.seen = after.elements
         }
         if let step { session.steps.append(step) }

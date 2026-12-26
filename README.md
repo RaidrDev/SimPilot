@@ -51,9 +51,12 @@ $ simpilot type Email a@b.com
 - `type` only types in text fields. It empties the field first, and fails if the field is covered,
   doesn't take the focus or then holds something else (`--allow-rewrite` for one that rewrites
   what is typed; `do` and the report keep the warning). A password field can't be read back: it is only made sure to be empty before typing.
+- `type --submit` presses return only while the keyboard is still on that field (or on one made
+  anew with the same identifier and label, placeholder included) and nothing covers it. Otherwise,
+  as after an alert or on the next screen, it succeeds and warns that return was not pressed.
 - `tap` and `type` fail when another element shares the spot: XCTest can't tell which of the two
   is on top. Look at a `screenshot` and add `--anyway`. Where the layout tells, it goes ahead: bars
-  and floating buttons over full-screen lists, a sheet over the page behind it, a label centred on its button,
+  and floating buttons over full-screen lists (see [Limits](#limits) for what counts as full screen), a sheet over the page behind it, a label centred on its button,
   a button inside a field.
 - `launch --fresh` starts from a clean install; `open-url`, `push`, `privacy`, `ui` (dark mode,
   Dynamic Type), `defaults`, `screenshot` and `shots` (every language and appearance) cover the rest.
@@ -128,8 +131,12 @@ passwords included, and SimPilot can't stop it:
   without a tap gesture, over a button. That includes a banner's background: only the words in it
   are seen, and only if they lie on the spot. A tap there lands on that layer and still succeeds;
   check what it should have done with `expect`.
-- A button hidden *under* a full-screen list or scroll view looks like one floating over it, and
-  is tapped.
+- If the next screen focuses a field with the same identifier and label (or placeholder) as the one
+  typed in, which is gone, it can't be told from that field made anew: `type --submit` presses
+  return there, without a warning.
+- A list or scroll view counts as full screen from 90 % of the screen's width and height. A button
+  hidden *under* one looks like one floating over it, and is tapped: so a panel or dropdown that
+  large, lying on a button, receives the tap and the command succeeds.
 - `up` and `install` can lose what the app writes to `UserDefaults` just as it goes to the
   background: the app is sent there first, but the new install may replace its data before iOS has
   written it to disk.
