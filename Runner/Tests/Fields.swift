@@ -17,9 +17,11 @@ struct FieldIdentity: Equatable {
     }
 
     /// Whether return would go to the field typed in, which is at `frame` if it is still there,
-    /// or to one made anew in its place.
-    func takesReturn(at frame: CGRect?, focused: [(identity: FieldIdentity, frame: CGRect)]) -> Bool {
-        focused.contains { holder in
+    /// or to one made anew in its place. One still there but not `hittable` has something over
+    /// it, whose own field may hold the focus on the very same spot: in doubt, no return.
+    func takesReturn(at frame: CGRect?, hittable: Bool, focused: [(identity: FieldIdentity, frame: CGRect)]) -> Bool {
+        if frame != nil, !hittable { return false }
+        return focused.contains { holder in
             if let frame, frame.contains(CGPoint(x: holder.frame.midX, y: holder.frame.midY))
                 || holder.frame.contains(CGPoint(x: frame.midX, y: frame.midY)) { return true }
             // With the field still there, focus elsewhere is on another, even if named alike.

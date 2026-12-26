@@ -52,8 +52,8 @@ $ simpilot type Email a@b.com
   doesn't take the focus or then holds something else (`--allow-rewrite` for one that rewrites
   what is typed; `do` and the report keep the warning). A password field can't be read back: it is only made sure to be empty before typing.
 - `type --submit` presses return only while the keyboard is still on that field (or on one made
-  anew with the same identifier and label). Otherwise, as after an alert or on the next screen, it
-  succeeds and warns that return was not pressed.
+  anew with the same identifier and label, placeholder included) and nothing covers it. Otherwise,
+  as after an alert or on the next screen, it succeeds and warns that return was not pressed.
 - `tap` and `type` fail when another element shares the spot: XCTest can't tell which of the two
   is on top. Look at a `screenshot` and add `--anyway`. Where the layout tells, it goes ahead: bars
   and floating buttons over full-screen lists (see [Limits](#limits) for what counts as full screen), a sheet over the page behind it, a label centred on its button,
@@ -131,6 +131,9 @@ passwords included, and SimPilot can't stop it:
   without a tap gesture, over a button. That includes a banner's background: only the words in it
   are seen, and only if they lie on the spot. A tap there lands on that layer and still succeeds;
   check what it should have done with `expect`.
+- If the next screen focuses a field with the same identifier and label (or placeholder) as the one
+  typed in, which is gone, it can't be told from that field made anew: `type --submit` presses
+  return there, without a warning.
 - A list or scroll view counts as full screen from 90 % of the screen's width and height. A button
   hidden *under* one looks like one floating over it, and is tapped: so a panel or dropdown that
   large, lying on a button, receives the tap and the command succeeds.

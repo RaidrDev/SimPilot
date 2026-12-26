@@ -210,7 +210,9 @@ final class RunnerTests: XCTestCase {
             .matching(NSPredicate(format: "hasKeyboardFocus == true"))
             .allElementsBoundByIndex.compactMap { try? $0.snapshot() }
             .map { (identity: Self.identity(of: $0), frame: $0.frame) }
-        guard identity.takesReturn(at: field.exists ? field.frame : nil, focused: focused) else { return false }
+        let there = field.exists
+        guard identity.takesReturn(at: there ? field.frame : nil, hittable: there && field.isHittable, focused: focused)
+        else { return false }
         app.typeText("\n")
         return true
     }

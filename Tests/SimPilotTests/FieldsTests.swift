@@ -11,19 +11,22 @@ final class FieldDecisionTests: XCTestCase {
     }
 
     func testReturnNeedsTheFocusOnTheFieldOrOnItMadeAnew() {
-        XCTAssertTrue(code.takesReturn(at: here, focused: [(code, here)]))
+        XCTAssertTrue(code.takesReturn(at: here, hittable: true, focused: [(code, here)]))
         // An alert took the keyboard: nothing, or its own field, has the focus.
-        XCTAssertFalse(code.takesReturn(at: here, focused: []))
-        XCTAssertFalse(code.takesReturn(at: here, focused: [(named("Reason"), below)]))
+        XCTAssertFalse(code.takesReturn(at: here, hittable: true, focused: []))
+        XCTAssertFalse(code.takesReturn(at: here, hittable: true, focused: [(named("Reason"), below)]))
+        // Something lies over it, with its own field on the same spot: a cover or a layer.
+        XCTAssertFalse(code.takesReturn(at: here, hittable: false, focused: [(named("CoverField"), here)]))
+        XCTAssertFalse(code.takesReturn(at: here, hittable: false, focused: [(code, here)]))
         // Made anew while typing, keeping the focus, even if it moved.
-        XCTAssertTrue(code.takesReturn(at: nil, focused: [(code, below)]))
+        XCTAssertTrue(code.takesReturn(at: nil, hittable: false, focused: [(code, below)]))
         // The next screen's field.
-        XCTAssertFalse(code.takesReturn(at: nil, focused: [(named("Name"), here)]))
-        XCTAssertFalse(code.takesReturn(at: nil, focused: [(named("Code", id: "confirm"), here)]))
+        XCTAssertFalse(code.takesReturn(at: nil, hittable: false, focused: [(named("Name"), here)]))
+        XCTAssertFalse(code.takesReturn(at: nil, hittable: false, focused: [(named("Code", id: "confirm"), here)]))
         // The same words on another field, while the one typed in is still there.
-        XCTAssertFalse(code.takesReturn(at: here, focused: [(code, below)]))
+        XCTAssertFalse(code.takesReturn(at: here, hittable: true, focused: [(code, below)]))
         // Two fields that say nothing about themselves are not known to be one.
-        XCTAssertFalse(named("").takesReturn(at: nil, focused: [(named(""), here)]))
+        XCTAssertFalse(named("").takesReturn(at: nil, hittable: false, focused: [(named(""), here)]))
     }
 
     func testAFieldMadeAnewByEmptyingItIsEmptied() {
