@@ -365,7 +365,7 @@ final class SafetyTests: XCTestCase {
 }
 
 /// Whoever listens on a port, answering each request with what `answer` says.
-private final class FakeListener: @unchecked Sendable {
+final class FakeListener: @unchecked Sendable {
     let port: UInt16
     private let server: Int32
 

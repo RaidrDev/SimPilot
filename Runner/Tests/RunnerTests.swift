@@ -9,6 +9,8 @@ final class RunnerTests: XCTestCase {
     private let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
     /// What the last screen came from: points are relative to it.
     private var front: XCUIApplication?
+    /// The field last typed in.
+    private var typed: XCUIElement?
 
     func testServe() throws {
         continueAfterFailure = true
@@ -81,7 +83,7 @@ final class RunnerTests: XCTestCase {
         let key = SymmetricKey(data: Data(token.utf8))
         let proof = HMAC<SHA256>.authenticationCode(for: Data("\(nonce)|\(udid)".utf8), using: key)
         // Raised with `RunnerEndpoint.version` when what is asked or answered changes.
-        return ["version": 3, "udid": udid, "proof": proof.map { String(format: "%02x", $0) }.joined()]
+        return ["version": 4, "udid": udid, "proof": proof.map { String(format: "%02x", $0) }.joined()]
     }
 
     private func handle(_ command: String, _ request: [String: Any]) -> [String: Any] {
@@ -100,6 +102,9 @@ final class RunnerTests: XCTestCase {
             point(number("x"), number("y")).tap()
         case "type":
             return type(request)
+        case "typed":
+            // Whether that very field is still there, whatever else took its place.
+            return ["there": front?.state == .runningForeground && typed?.exists == true]
         case "submit":
             guard let app = front, app.keyboards.firstMatch.exists else { return ["error": "No keyboard is showing."] }
             app.typeText("\n")
@@ -153,6 +158,7 @@ final class RunnerTests: XCTestCase {
         guard let field, let before = current(field, in: app) else {
             return ["error": "That field could not be read, so nothing was typed."]
         }
+        typed = field
         let placeholder = before.placeholderValue ?? ""
         let empty = { (value: String) in value.isEmpty || value == placeholder }
         // Selecting everything reaches text that doesn't fit, wherever the cursor is. The first
@@ -170,8 +176,8 @@ final class RunnerTests: XCTestCase {
             left = wait(for: field, in: app, until: empty)
             if left.map(empty) != false { break }
         }
-        // Gone, or the app with it: what is on screen next tells which.
-        guard let left else { return [:] }
+        // Gone before anything was typed, as a field that is made anew once empty.
+        guard let left, current(field, in: app) != nil else { return ["vanished": true] }
         if !empty(left), !rewrites { return ["error": "That field could not be emptied, so nothing was typed."] }
         app.typeText(text)
         // A password reads as dots: emptying it first is all that can be made sure of. A field that
@@ -295,7 +301,8 @@ final class RunnerTests: XCTestCase {
         guard let snapshot = try? root.snapshot() else { return ["error": "The screen could not be read."] }
         var reader = Reader(screen: source.frame)
         reader.read(snapshot)
-        return ["app": app, "elements": reader.elements]
+        return ["app": app, "elements": reader.elements,
+                "screen": [Double(source.frame.width), Double(source.frame.height)]]
     }
 }
 

@@ -50,7 +50,7 @@ final class SharedSpotTests: XCTestCase {
 
     /// Whether tapping (or typing in) the first element is refused because of the second.
     private func refused(_ target: String, _ other: String) throws -> Bool {
-        let screen = try RunnerScreen(answer: Data(#"{"elements":[\#(target),\#(other)]}"#.utf8),
+        let screen = try RunnerScreen(answer: Data(#"{"screen":[402,874],"elements":[\#(target),\#(other)]}"#.utf8),
                                       runner: RunnerEndpoint(port: 1, token: "t"))
         return screen.sharing(0, at: try screen.touchPoint(0)) != nil
     }
@@ -65,6 +65,27 @@ final class SharedSpotTests: XCTestCase {
         let under = element("button", 355, 790, 370, 52, #","node":9,"panes":[3],"pane":[0,0,402,874]"#)
         XCTAssertFalse(try refused(floating, under))
         XCTAssertTrue(try refused(row.replacingOccurrences(of: #""x":200"#, with: #""x":355"#), floating))
+    }
+
+    func testAPanelOrDropdownWithAListIsNotTakenForThePage() throws {
+        let button = element("button", 201, 700, 200, 44, #","node":5"#)
+        for pane in ["[0,437,402,437]", "[16,600,370,200]", "[0,0,300,874]", "[0,200,402,674]"] {
+            let row = element("button", 201, 700, 370, 52, #","node":9,"panes":[3],"pane":\#(pane)"#)
+            XCTAssertTrue(try refused(button, row), pane)
+        }
+        let page = element("button", 201, 700, 370, 52, #","node":9,"panes":[3],"pane":[0,0,402,874]"#)
+        XCTAssertFalse(try refused(button, page))
+    }
+
+    func testAFieldGoneBeforeTypingFailsTheStep() throws {
+        let listener = try FakeListener { _ in ["vanished": true] }
+        let screen = try RunnerScreen(
+            answer: Data(#"{"elements":[{"kind":"field","label":"Search","x":200,"y":200,"width":300,"height":30}]}"#.utf8),
+            runner: RunnerEndpoint(port: listener.port, token: "t"))
+        XCTAssertThrowsError(try screen.setText("new", at: 0, anyway: false, rewrites: false)) {
+            XCTAssertTrue($0.localizedDescription.contains("nothing was typed"), $0.localizedDescription)
+        }
+        withExtendedLifetime(listener) {}
     }
 
     func testASheetIsOverThePageBehindIt() throws {
@@ -179,7 +200,8 @@ private final class StubbornApp: SimulatorUI, @unchecked Sendable {
         let app: StubbornApp
         var elements: [UIElement] {
             app.filled && app.leavesWhenFilled
-                ? [UIElement(kind: .text, label: "Welcome")]
+                // The next screen has a field of its own, with the keyboard up.
+                ? [UIElement(kind: .field, label: "Code"), UIElement(kind: .other, label: UIElement.keyboardShown)]
                 : [UIElement(kind: .button, label: "Go"), UIElement(kind: .other, label: "--list"),
                    UIElement(kind: .field, label: "Code")]
         }
@@ -191,6 +213,7 @@ private final class StubbornApp: SimulatorUI, @unchecked Sendable {
         }
         func scroll(_ direction: ScrollDirection, at index: Int?) throws {}
         func submit() throws { app.submitted += 1 }
+        func typedFieldIsThere() throws -> Bool { !(app.filled && app.leavesWhenFilled) }
     }
 
     func prepare(_ device: SimDevice, closing: String?) async throws { if staysInFront { throw StillInFront() } }
@@ -290,6 +313,12 @@ final class ReleaseFindingsTests: XCTestCase {
         _ = await run("save", "s.flow")
         let text = try String(contentsOf: folder.appendingPathComponent("s.flow"), encoding: .utf8)
         XCTAssertTrue(text.hasSuffix("type Code 123456 --submit\n"), text)
+    }
+
+    func testAFieldThatStaysIsSubmitted() async {
+        _ = await run("launch", "--bundle", "com.x")
+        _ = await run("type", "Code", "123456", "--submit")
+        XCTAssertEqual(app.submitted, 1)
     }
 
     func testDoTakesAScreenshotPathAndAFlowDoesNot() async throws {

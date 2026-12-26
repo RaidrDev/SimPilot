@@ -49,6 +49,8 @@ protocol UIScreen: Sendable {
     func setText(_ text: String, at index: Int, anyway: Bool, rewrites: Bool) throws -> String?
     /// Presses the keyboard's return key, whatever it says.
     func submit() throws
+    /// Whether the very field last typed in is still there.
+    func typedFieldIsThere() throws -> Bool
     /// Scrolls the page that holds the element, or the screen's main scroll view.
     func scroll(_ direction: ScrollDirection, at index: Int?) throws
     /// The bundle the screen belongs to, when known; empty otherwise.
@@ -57,6 +59,7 @@ protocol UIScreen: Sendable {
 
 extension UIScreen {
     var app: String { "" }
+    func typedFieldIsThere() throws -> Bool { true }
 }
 
 /// Reads simulators' screens. Behind a protocol so tests need no Simulator.

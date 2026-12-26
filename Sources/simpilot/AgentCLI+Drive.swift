@@ -122,17 +122,22 @@ extension AgentCLI {
                     ? "${\(FlowFile.secretName(for: selector, after: session.steps))}" : text
                 step = Self.stepWords("type", [selector, recorded],
                                       ["submit", "anyway", "allow-rewrite"].filter(arguments.flag).map { "--" + $0 })
-                warning = try before.setText(
-                    secret ?? text, at: found, anyway: arguments.flag("anyway"),
-                    rewrites: arguments.flag("allow-rewrite"))
+                do {
+                    warning = try before.setText(
+                        secret ?? text, at: found, anyway: arguments.flag("anyway"),
+                        rewrites: arguments.flag("allow-rewrite"))
+                } catch {
+                    // A field may be missing because the whole app is.
+                    try await checkAlive(session, on: device)
+                    throw error
+                }
                 if arguments.flag("submit") {
                     // The keyboard takes a moment to come up.
-                    let typed = try await driver.settled(device)
-                    // A field that left when filled, such as a code, has nothing to submit.
-                    let left = !typed.elements.contains { $0.label == UIElement.keyboardShown }
-                        && !typed.elements.contains { $0.kind == .field && $0.identifier == field.identifier
-                            && $0.label == field.label }
-                    if !left { try await driver.ui.screen(of: device).submit() }
+                    _ = try await driver.settled(device)
+                    // A field that left when filled, such as a code, has nothing to submit: return
+                    // would go to whatever took its place.
+                    let typed = try await driver.ui.screen(of: device)
+                    if try typed.typedFieldIsThere() { try typed.submit() }
                 }
             case "swipe":
                 // Named after the finger; scrolling is named after where the content goes.

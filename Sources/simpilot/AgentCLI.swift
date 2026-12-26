@@ -47,6 +47,8 @@ struct AgentCLI: Sendable {
     2. In the app's project folder, `simpilot up` builds it, installs it, launches it and prints \
     the screen (it claims for you). Run it again after changing code. With a built app: \
     `simpilot install <App.app>`, then `simpilot launch --bundle <id>`.
+       `up` and `install` can lose what the app writes to UserDefaults just as it goes to the \
+    background: don't count on it being there afterwards.
     3. Drive it. No screenshots needed: each command prints only what changed. The first launch on \
     a simulator takes about 20 s; after that each step takes a few seconds.
        `simpilot tap "Continue"`, `tap #identifier`, `tap @4`, `type #email "a@b.com" --submit`, \
@@ -54,7 +56,8 @@ struct AgentCLI: Sendable {
        `tap` and `type` refuse a spot that another element shares: look at a `screenshot`, and add \
     `--anyway` if yours is on top. `type` fails if the field then holds something else; \
     `--allow-rewrite` is for fields that reformat. What says nothing to accessibility (a plain \
-    color or background) can't be seen: check what a tap should have done with `expect`.
+    color or background) can't be seen, and a button hidden under a full-screen list is taken for one \
+    floating over it: check what a tap should have done with `expect`.
        If the app crashes, the command fails and prints the fatal error.
        `simpilot logs` shows what the app itself logged.
     4. Keep what you verified as a test: check it as you go with `simpilot expect "Welcome"` or \

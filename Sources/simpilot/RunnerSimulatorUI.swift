@@ -150,6 +150,7 @@ struct RunnerScreen: UIScreen {
     private struct Answer: Decodable {
         var app: String?
         var elements: [Item]
+        var screen: [Double]?
     }
 
     /// The bundle the screen belongs to; empty for the system's own screens and alerts.
@@ -157,6 +158,8 @@ struct RunnerScreen: UIScreen {
 
     let elements: [UIElement]
     let places: [Place]
+    /// Width and height of what was read; empty when the runner doesn't say.
+    let size: [Double]
     let runner: RunnerEndpoint
 
     init(answer: Data, runner: RunnerEndpoint) throws {
@@ -172,6 +175,7 @@ struct RunnerScreen: UIScreen {
                   node: $0.node ?? 0, within: $0.within ?? [], bar: $0.bar ?? false,
                   panes: $0.panes ?? [], pane: $0.pane ?? [], leaf: $0.leaf ?? false)
         }
+        size = decoded.screen ?? []
         self.runner = runner
     }
 
@@ -215,9 +219,15 @@ struct RunnerScreen: UIScreen {
         // One is part of the other.
         if theirs.node != 0 && mine.within.contains(theirs.node)
             || mine.node != 0 && theirs.within.contains(mine.node) { return false }
-        // Bars are drawn over what scrolls, and so is what floats over a list or a page.
-        if mine.bar && !theirs.bar || mine.panes.isEmpty && !theirs.panes.isEmpty { return false }
+        // Bars are drawn over what scrolls, and so is what floats over a list or a page. Only a list
+        // that fills the screen is taken for the page: a smaller one may be a panel or a dropdown
+        // lying on top.
+        if mine.bar && !theirs.bar || mine.panes.isEmpty && fillsScreen(theirs.pane) { return false }
         return !mine.floats(over: theirs)
+    }
+
+    private func fillsScreen(_ pane: [Double]) -> Bool {
+        pane.count == 4 && size.count == 2 && pane[2] >= size[0] * 0.9 && pane[3] >= size[1] * 0.9
     }
 
     private func refuseShared(_ index: Int, at point: (x: Double, y: Double), _ outcome: String) throws {
@@ -251,6 +261,10 @@ struct RunnerScreen: UIScreen {
             "x": place.x, "y": place.y, "endX": place.x + max(0, place.width / 2 - 8),
         ], to: runner)
         try refuseCovered(answer, index, "so nothing was typed")
+        if (try? JSONSerialization.jsonObject(with: answer) as? [String: Any])?["vanished"] as? Bool == true {
+            throw UIError(message: "\(elements[index].description) disappeared while it was being emptied, so "
+                + "nothing was typed. `look` shows what is there now.")
+        }
         guard let held = Self.mistyped(answer, text) else { return nil }
         let message = "the field holds “\(held)”, not what was typed"
         guard rewrites else {
@@ -272,6 +286,11 @@ struct RunnerScreen: UIScreen {
 
     func submit() throws {
         _ = try RunnerConnection.send(["command": "submit"], to: runner)
+    }
+
+    func typedFieldIsThere() throws -> Bool {
+        let answer = try RunnerConnection.send(["command": "typed"], to: runner)
+        return (try? JSONSerialization.jsonObject(with: answer) as? [String: Any])?["there"] as? Bool == true
     }
 
     /// Drags across the element, or the middle of the screen: towards `direction`'s content.
@@ -302,7 +321,7 @@ struct RunnerEndpoint: Equatable, Sendable {
     let token: String
 
     /// A runner left running by another version would misread what is asked of it.
-    static let version = 3
+    static let version = 4
 
     /// What only the runner holding `token` in the simulator `udid` can answer to `nonce`.
     static func proof(token: String, nonce: String, udid: String) -> String {

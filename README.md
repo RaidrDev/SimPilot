@@ -53,7 +53,7 @@ $ simpilot type Email a@b.com
   what is typed; `do` and the report keep the warning). A password field can't be read back: it is only made sure to be empty before typing.
 - `tap` and `type` fail when another element shares the spot: XCTest can't tell which of the two
   is on top. Look at a `screenshot` and add `--anyway`. Where the layout tells, it goes ahead: bars
-  and floating buttons over lists, a sheet over the page behind it, a label centred on its button,
+  and floating buttons over full-screen lists, a sheet over the page behind it, a label centred on its button,
   a button inside a field.
 - `launch --fresh` starts from a clean install; `open-url`, `push`, `privacy`, `ui` (dark mode,
   Dynamic Type), `defaults`, `screenshot` and `shots` (every language and appearance) cover the rest.
@@ -113,7 +113,8 @@ passwords included, and SimPilot can't stop it:
 
 - While the runner is up (up to 30 minutes after the last command), they are in plain text in its
   results, in SimPilot's private folder. They are deleted when it ends. If it is killed outright,
-  they stay until the next command for that simulator, `release` or `gc`.
+  they stay until the next command that drives that simulator or `release`. `gc` only releases
+  abandoned claims, so it leaves those of a simulator still claimed.
 - The simulator's own log keeps them until the simulator is erased or deleted. `release` deletes a
   temporary one; on a simulator of yours they remain.
 - Versions before this one left such results in `~/Library/Developer/Xcode/DerivedData`
@@ -127,7 +128,11 @@ passwords included, and SimPilot can't stop it:
   without a tap gesture, over a button. That includes a banner's background: only the words in it
   are seen, and only if they lie on the spot. A tap there lands on that layer and still succeeds;
   check what it should have done with `expect`.
-- A button hidden *under* a list or scroll view looks like one floating over it, and is tapped.
+- A button hidden *under* a full-screen list or scroll view looks like one floating over it, and
+  is tapped.
+- `up` and `install` can lose what the app writes to `UserDefaults` just as it goes to the
+  background: the app is sent there first, but the new install may replace its data before iOS has
+  written it to disk.
 - An app that never stops animating makes each step slow, because XCUITest waits for it.
 - Creating a simulator sets off macOS indexing, which loads the Mac for a while.
 - The runner installs two small apps of its own in the simulator; `simpilot apps` hides them.
