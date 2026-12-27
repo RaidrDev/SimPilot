@@ -1,9 +1,13 @@
 name: CI
 
 on:
+  # The ignored paths are not built or tested here. If "Tests" ever becomes a required check,
+  # move this filter into a job: a skipped workflow leaves the PR waiting for its status.
   pull_request:
+    paths-ignore: ['**.md', 'docs/**', 'bench/**', LICENSE]
   push:
     branches: [main]
+    paths-ignore: ['**.md', 'docs/**', 'bench/**', LICENSE]
 
 permissions:
   contents: read
